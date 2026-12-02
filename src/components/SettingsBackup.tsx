@@ -211,11 +211,21 @@ export function SettingsBackup({ notify, onImported }: Props) {
         : null,
     ].filter((s): s is string => s !== null);
     const done = `接続一覧を復元しました (追加${r.added}件 / 上書き${r.updated}件${secrets})`;
-    if (skipped.length === 0) {
+    /*
+     * 接続先が書き換わっていた接続には、保存してあったパスワードを渡していない
+     * (書き換えた相手へ送られないように)。入れ直してもらう必要がある
+     */
+    const dropped =
+      r.secretsDropped > 0
+        ? `接続先が変わっていた${r.secretsDropped}件は、保存してあったパスワードを引き継いでいません。接続先を確かめてから、パスワードを入れ直してください。`
+        : "";
+    if (skipped.length === 0 && dropped === "") {
       notify(done);
+    } else if (skipped.length === 0) {
+      notify(`${done}。${dropped}`, "warning");
     } else {
       notify(
-        `${done}。${skipped.join("・")}はファイルから取り込まず、このPCの設定のままにしました。必要なら接続先の編集で設定し直してください`,
+        `${done}。${skipped.join("・")}はファイルから取り込まず、このPCの設定のままにしました。必要なら接続先の編集で設定し直してください。${dropped}`,
         "warning"
       );
     }

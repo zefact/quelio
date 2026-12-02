@@ -41,7 +41,8 @@ use rmcp::transport::streamable_http_server::{
 pub use approval::{respond as approval_respond, Approvals, PendingView, APPROVAL_TIMEOUT};
 pub use auth::{load_or_create as token, regenerate as regenerate_token, TOKEN_FILE};
 pub use resources::SQLITE_DB;
-pub use session::{sweep_idle, AiSessions, SWEEP_INTERVAL};
+pub use query::{READ_ONLY_ONLY, SINGLE_ONLY};
+pub use session::{is_ai_profile, sweep_idle, AiSessions, SWEEP_INTERVAL};
 
 /// 繋がっているAIクライアント (一覧が変わったことを知らせる相手)。
 ///

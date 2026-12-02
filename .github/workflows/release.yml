@@ -8,9 +8,9 @@ on:
     tags:
       - "v*"
 
-# Releasesへの書き込みに必要
+# 既定は読み取りだけにし、書き込みはビルドのジョブにだけ渡す
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -26,8 +26,17 @@ jobs:
             args: ""
 
     runs-on: ${{ matrix.platform }}
+    # Releasesへの書き込みに必要
+    permissions:
+      contents: write
+    # 外部のアクションは、タグではなくコミットで固定する。
+    # タグは後から付け替えられるので、乗っ取られると署名鍵を持ったビルドに
+    # 別の中身が入り込む。上げるときは、コメントの版のコミットに書き換える
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 取得に使ったトークンを .git に残さない (後の npm ci やビルドから読めないように)
+          persist-credentials: false
 
       # CHANGELOG.md からタグに対応するバージョンのセクションを抜き出す
       # (例: v0.2.0 → 「## [0.2.0]」から次の「## [」まで)
@@ -50,26 +59,34 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Node.jsセットアップ
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 24
           cache: npm
 
       - name: Rustセットアップ
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin' || '' }}
 
       - name: Rustビルドキャッシュ
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
 
       - name: フロントエンド依存関係
         run: npm ci
 
+      # Cargo.lock に書かれた版のままビルドする (ずれていれば止める)。
+      # ロックファイルと違う依存が、気づかないうちに入らないように
+      - name: Rust依存関係の確認
+        working-directory: src-tauri
+        shell: bash
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
       - name: ビルドしてReleasesへ添付
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # 自動アップデートの署名鍵 (リポジトリのSecretsに登録)

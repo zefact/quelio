@@ -2336,6 +2336,22 @@
  * 実行されるSQLは省略せずに全部出す。
  * 長ければスクロールさせる (「…」で切ると、何が実行されるか分からない)
  */
+/* SQLの行数・文字数 (長さに見合う中身が見えているかの目安) */
+.ai-approval-size {
+  margin-left: var(--space-2);
+  color: var(--text-dim);
+  font-weight: normal;
+}
+
+/* 元の文字を置き換えた印。SQLの一部と見間違えないよう地の色を変える */
+.ai-approval-mark {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warn) 20%, transparent);
+  color: var(--text);
+  font-style: italic;
+}
+
 .ai-approval-sql {
   max-height: 220px;
   margin: var(--space-2) 0;

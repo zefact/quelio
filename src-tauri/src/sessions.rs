@@ -1172,6 +1172,22 @@ pub async fn run_query(
     if stmts.is_empty() {
         return Err("実行するSQLがありません".into());
     }
+    /*
+     * AI連携の接続は、字句解析の見立てに頼りきらない。
+     * SQLiteは、実際に実行するSQLite自身に文を区切らせて確かめる
+     * (MySQL・PostgreSQLは、下でプリペアドに固定してサーバーに弾かせる)
+     */
+    let ai = crate::mcp::is_ai_profile(&session.profile);
+    if ai {
+        if let DbConn::Sqlite(c) = &mut session.conn {
+            let want = if wrap == TxnWrap::ReadOnly {
+                db::SqliteGuard::ReadOnly
+            } else {
+                db::SqliteGuard::Single
+            };
+            db::sqlite_ai_guard(c, sql, want).await?;
+        }
+    }
     let single = stmts.len() == 1;
     /*
      * この後の判定 (実行計画の可否・トランザクション制御・方言の変化・
@@ -1287,7 +1303,8 @@ pub async fn run_query(
      * PostgreSQLが中断状態になるので、やり直しはしない
      */
     let mode = query::SqlMode::for_read_only(
-        session.profile.read_only,
+        // AI連携は更新も許可した接続でもプリペアドで送り、2文目をサーバーに弾かせる
+        session.profile.read_only || ai,
         transaction || session.txn != TxnState::None,
     );
     let mut statements: Vec<StatementResult> = Vec::new();

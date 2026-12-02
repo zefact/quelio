@@ -214,6 +214,12 @@ export interface ImportCounts {
    * 接続先の数 (接続一覧のときだけ。ほかは0)
    */
   commandPathsDropped: number;
+  /**
+   * 接続先 (ホスト・ポート・ユーザー・トンネル) がファイルで変わったため、
+   * このPCに保存してあったパスワード・パスフレーズを引き継がなかった接続先の数
+   * (接続一覧のときだけ。ほかは0)
+   */
+  secretsDropped: number;
 }
 
 /** 接続一覧を書き出した結果 (バックエンドの ConnectionsExported と対) */

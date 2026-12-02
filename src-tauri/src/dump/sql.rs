@@ -17,6 +17,27 @@ pub fn pg_name(schema: &str, name: &str) -> String {
     format!("{}.{}", dq_ident(schema), dq_ident(name))
 }
 
+/**
+ * `--` のコメント行に名前を書くときの形。
+ *
+ * コメントは行末で終わるので、名前に改行が入っていると、その後ろが
+ * コメントの外に出て、流し込んだときにSQLとして実行される
+ * (psql / mysql で流すと `\!` などの手元のコマンドにもなる)。
+ * 改行などの制御文字は空白に置き換えて、1行に収める
+ * (pg_dump の CVE-2025-8714 への手当てと同じ考え方)
+ */
+pub fn comment_text(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 /// 標準の文字列リテラル ('は重ねる)。PostgreSQL / SQLite 向け
 pub fn std_literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))

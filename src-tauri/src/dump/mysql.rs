@@ -12,7 +12,7 @@ use futures_util::TryStreamExt;
 use sqlx::mysql::{MySql, MySqlConnection, MySqlRow};
 use sqlx::{AssertSqlSafe, Decode, Row, ValueRef};
 
-use super::sql::{my_ident, push_my_hex, push_my_str, strip_definer, topo_order};
+use super::sql::{comment_text, my_ident, push_my_hex, push_my_str, strip_definer, topo_order};
 use super::{Mode, Out, Progress, CHUNK};
 use crate::db::format_db_error;
 use crate::models::ExportTable;
@@ -275,7 +275,8 @@ pub async fn export(
                 .await??
                 .ok_or_else(|| format!("{} の定義を読めませんでした", t.name))?;
             out.text(&format!(
-                "\n--\n-- テーブル {name}\n--\n\nDROP TABLE IF EXISTS {name};\n{ddl};\n"
+                "\n--\n-- テーブル {}\n--\n\nDROP TABLE IF EXISTS {name};\n{ddl};\n",
+                comment_text(&name)
             ))
             .await?;
         }
@@ -350,7 +351,8 @@ pub async fn export(
             let ident = my_ident(name);
             p.begin(4096, 0);
             out.text(&format!(
-                "\n--\n-- ビュー {ident}\n--\n\nDROP TABLE IF EXISTS {ident};\nDROP VIEW IF EXISTS {ident};\n{def};\n"
+                "\n--\n-- ビュー {}\n--\n\nDROP TABLE IF EXISTS {ident};\nDROP VIEW IF EXISTS {ident};\n{def};\n",
+                comment_text(&ident)
             ))
             .await?;
             p.end();
@@ -369,6 +371,8 @@ pub async fn export(
 
 /// ファイルの先頭 (流し込みの間だけ設定を変え、最後に戻す)
 fn header(database: &str) -> String {
+    // コメント行に入るので、改行で行の外へ出られないようにする
+    let database = comment_text(database);
     format!(
         "-- Quelio SQLダンプ (MySQL)\n\
          -- データベース: {database}\n\
@@ -414,7 +418,8 @@ async fn table_rows(
     let prefix = format!("INSERT INTO {name} ({list}) VALUES\n");
 
     out.text(&format!(
-        "\n--\n-- データ {name}\n--\n\n/*!40000 ALTER TABLE {name} DISABLE KEYS */;\n"
+        "\n--\n-- データ {}\n--\n\n/*!40000 ALTER TABLE {name} DISABLE KEYS */;\n",
+        comment_text(&name)
     ))
     .await?;
 

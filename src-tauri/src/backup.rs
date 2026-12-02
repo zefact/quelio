@@ -32,6 +32,10 @@ pub struct ImportResult {
     /// ファイルにあった外部コマンド (SSM / Cloud SQL Proxy) の場所を取り込まなかった
     /// 接続先の数 (接続一覧のときだけ)
     pub command_paths_dropped: usize,
+    /// 接続先 (ホスト・ポート・ユーザー・トンネル) がファイルで変わったため、
+    /// このPCに保存してあったパスワード・パスフレーズを引き継がなかった接続先の数
+    /// (接続一覧のときだけ)
+    pub secrets_dropped: usize,
 }
 
 /// 接続一覧を書き出した結果
@@ -284,16 +288,34 @@ fn merge_connections(
         result.ai_kept_local += usize::from(kept.ai_access);
         result.command_paths_dropped += usize::from(kept.command_path);
         if let Some(existing) = store.connections.iter_mut().find(|x| x.id == c.id) {
-            // エクスポートには秘匿情報が入っていないため、
-            // 未設定のパスワード・パスフレーズは既存の値を引き継ぐ
-            if c.password.is_empty() {
-                c.password = existing.password.clone();
-            }
-            if let (Some(ssh_new), Some(ssh_old)) = (c.ssh.as_mut(), existing.ssh.as_ref()) {
-                if ssh_new.passphrase.as_deref().unwrap_or("").is_empty() {
-                    ssh_new.passphrase = ssh_old.passphrase.clone();
+            /*
+             * エクスポートには秘匿情報が入っていないため、
+             * 未設定のパスワード・パスフレーズは既存の値を引き継ぐ。
+             *
+             * ただし引き継ぐのは、送り先が今と同じときだけ。
+             * 同じIDで接続先だけを書き換えたファイルを取り込むと、
+             * 保存してあったパスワードが、次の接続でファイルの書いた相手へ送られてしまう
+             */
+            let same = same_destination(&c, existing);
+            let mut dropped = false;
+            if c.password.is_empty() && !existing.password.is_empty() {
+                if same.db {
+                    c.password = existing.password.clone();
+                } else {
+                    dropped = true;
                 }
             }
+            if let (Some(ssh_new), Some(ssh_old)) = (c.ssh.as_mut(), existing.ssh.as_ref()) {
+                let old_secret = ssh_old.passphrase.as_deref().unwrap_or("");
+                if ssh_new.passphrase.as_deref().unwrap_or("").is_empty() && !old_secret.is_empty() {
+                    if same.ssh {
+                        ssh_new.passphrase = ssh_old.passphrase.clone();
+                    } else {
+                        dropped = true;
+                    }
+                }
+            }
+            result.secrets_dropped += usize::from(dropped);
             overwritten.push(std::mem::replace(existing, c).name);
             result.updated += 1;
         } else {
@@ -305,6 +327,52 @@ fn merge_connections(
         result,
         overwritten,
     }
+}
+
+/// 保存してあるパスワード・パスフレーズを、取り込んだ接続先へ引き継いでよいか
+struct SameDestination {
+    /// DBのパスワード (DBへの経路が今と同じ)
+    db: bool,
+    /// SSHのパスフレーズ (SSHの接続先が今と同じ)
+    ssh: bool,
+}
+
+/**
+ * 取り込む接続先が、今の接続先と同じ相手へつなぐかを見る。
+ *
+ * DBのパスワードは、DBそのもの (種類・ホスト・ポート・ユーザー) に加えて、
+ * そこへ至る経路 (SSHトンネル・外部コマンドの中継) も同じときだけ同じとみなす。
+ * 経路の先を書き換えられると、パスワードはその相手を通って送られる。
+ * 暗号化 (TLS) を外す書き換えも、途中で読まれうるので同じとはみなさない
+ */
+fn same_destination(new: &ConnectionProfile, old: &ConnectionProfile) -> SameDestination {
+    let ssh_key = |p: &ConnectionProfile| {
+        p.ssh
+            .as_ref()
+            .filter(|s| s.enabled)
+            .map(|s| (s.host.trim().to_lowercase(), s.port, s.user.clone(), s.key_path.clone()))
+    };
+    let proxy_key = |p: &ConnectionProfile| {
+        p.proxy.as_ref().filter(|x| x.enabled).map(|x| {
+            (
+                x.kind.clone(),
+                x.target.clone(),
+                x.region.clone(),
+                x.profile.clone(),
+                x.instance.clone(),
+            )
+        })
+    };
+    let ssh = ssh_key(new) == ssh_key(old);
+    let db = new.db_type == old.db_type
+        && new.host.trim().eq_ignore_ascii_case(old.host.trim())
+        && new.port == old.port
+        && new.user == old.user
+        && new.tls == old.tls
+        && new.ssl_mode == old.ssl_mode
+        && ssh
+        && proxy_key(new) == proxy_key(old);
+    SameDestination { db, ssh }
 }
 
 /// `keep_local_settings` で、ファイルの値を取り込まなかった項目
@@ -606,6 +674,73 @@ mod tests {
                 updated_names: vec!["本番 (旧)".into()],
             }
         );
+    }
+
+    /// 保存済みのパスワードとパスフレーズを持った、今の接続先
+    fn saved(extra: serde_json::Value) -> ConnectionStore {
+        let mut base = serde_json::json!({
+            "password": "secret",
+            "ssh": {"enabled": true, "host": "bastion", "port": 22, "user": "ec2",
+                    "keyPath": "/k", "passphrase": "pp"}
+        });
+        for (k, val) in extra.as_object().unwrap() {
+            base[k] = val.clone();
+        }
+        ConnectionStore {
+            connections: vec![profile(base)],
+            ..Default::default()
+        }
+    }
+
+    fn incoming(v: serde_json::Value) -> ConnectionStore {
+        ConnectionStore {
+            connections: vec![profile(v)],
+            ..Default::default()
+        }
+    }
+
+    const SSH: &str = r#"{"enabled": true, "host": "bastion", "port": 22, "user": "ec2", "keyPath": "/k"}"#;
+
+    #[test]
+    fn 接続先が同じなら保存済みのパスワードを引き継ぐ() {
+        let mut store = saved(serde_json::json!({}));
+        let ssh: serde_json::Value = serde_json::from_str(SSH).unwrap();
+        let merged = merge_connections(
+            &mut store,
+            incoming(serde_json::json!({"name": "名前だけ変更", "ssh": ssh})),
+            &Secrets::new(),
+        );
+        assert_eq!(merged.result.secrets_dropped, 0);
+        let c = &store.connections[0];
+        assert_eq!(c.password, "secret");
+        assert_eq!(c.ssh.as_ref().unwrap().passphrase.as_deref(), Some("pp"));
+    }
+
+    #[test]
+    fn 接続先を書き換えたファイルには保存済みのパスワードを渡さない() {
+        let ssh: serde_json::Value = serde_json::from_str(SSH).unwrap();
+        let mut bad_ssh = ssh.clone();
+        bad_ssh["host"] = "evil.example".into();
+        for (changed, keeps_passphrase) in [
+            (serde_json::json!({"host": "evil.example", "ssh": ssh}), true),
+            (serde_json::json!({"port": 15432, "ssh": ssh}), true),
+            (serde_json::json!({"user": "other", "ssh": ssh}), true),
+            (serde_json::json!({"sslMode": "disable", "ssh": ssh}), true),
+            // トンネルの先が変わると、DBのパスワードもパスフレーズも渡さない
+            (serde_json::json!({"ssh": bad_ssh}), false),
+            (
+                serde_json::json!({"ssh": ssh, "proxy": {"enabled": true, "kind": "ssm", "target": "i-evil"}}),
+                true,
+            ),
+        ] {
+            let mut store = saved(serde_json::json!({}));
+            let merged = merge_connections(&mut store, incoming(changed.clone()), &Secrets::new());
+            assert_eq!(merged.result.secrets_dropped, 1, "{changed}");
+            let c = &store.connections[0];
+            assert_eq!(c.password, "", "{changed}");
+            let pp = c.ssh.as_ref().and_then(|s| s.passphrase.clone());
+            assert_eq!(pp.is_some(), keeps_passphrase, "{changed}");
+        }
     }
 
     #[test]

@@ -41,6 +41,10 @@ pub const READ_ONLY_ONLY: &str = "AI連携からは読み取りのSQLだけ実�
 /// 2文以上を断る文言
 pub const SINGLE_ONLY: &str = "AI連携では1つのSQLだけ実行できます (複数の文はまとめて送れません)";
 
+/// 版つきのコメントを断る文言
+pub const NO_EXEC_COMMENT: &str =
+    "AI連携では /*! … */ や /*+ … */ の形のコメントは使えません (外して送ってください)";
+
 /// トランザクション・設定変更を断る文言
 pub const NO_SESSION_CONTROL: &str =
     "AI連携からはトランザクションやセッション設定の操作はできません";
@@ -78,6 +82,14 @@ pub fn classify_sql(dialect: Dialect, sql: &str) -> Result<SqlKind, String> {
     if sql.trim().is_empty() {
         return Err("実行するSQLがありません".to_string());
     }
+    /*
+     * `/*!99999 ' */` のような版つきのコメントは、サーバーの版によって
+     * 中身が実行されたりコメントになったりする。こちらの読み方と食い違うと、
+     * `; DROP …` を文字列の中と見誤る。AIが使う理由は無いので受け付けない
+     */
+    if crate::query::has_exec_comment(dialect, sql) {
+        return Err(NO_EXEC_COMMENT.to_string());
+    }
     let stmts = crate::query::split_sql(dialect, sql);
     // 区切りを判断できないものは通さない (見えていない文が走りうる)
     if stmts.unterminated.is_some() {
@@ -99,8 +111,9 @@ pub fn classify_sql(dialect: Dialect, sql: &str) -> Result<SqlKind, String> {
     if a.has_inner_statements() {
         return Err(SINGLE_ONLY.to_string());
     }
-    // トランザクションと設定変更は、この1回の呼び出しを超えて影響が残る
-    if a.changes_dialect() || is_txn_control(&a) {
+    // トランザクションと設定変更は、この1回の呼び出しを超えて影響が残る。
+    // SQLiteの ATTACH は、公開していない別のファイルをこの接続につなぐ
+    if a.changes_dialect() || is_txn_control(&a) || is_attach(&a) {
         return Err(NO_SESSION_CONTROL.to_string());
     }
     if a.is_read_only() {
@@ -109,6 +122,14 @@ pub fn classify_sql(dialect: Dialect, sql: &str) -> Result<SqlKind, String> {
     Ok(SqlKind::Write {
         dangerous: crate::query::dangerous_statements(dialect, sql),
     })
+}
+
+/// 別のデータベースファイルをつなぐ・外す文か (SQLite)。
+///
+/// 読み取りの扱いだが、つなげば公開していないファイルまでAIから読める
+/// (接続は使い回すので、つないだままの状態も次の呼び出しへ残る)
+fn is_attach(a: &Analyzed) -> bool {
+    matches!(a.head(), "ATTACH" | "DETACH")
 }
 
 /// トランザクションの開始・終了そのものか
@@ -398,6 +419,66 @@ mod tests {
     }
 
     #[test]
+    fn 版つきのコメントで文の切れ目をごまかしたものは断る() {
+        // 今の版では /*!99999 … */ はただのコメントなので、' は文字列にならず
+        // COMMIT と DROP が別の文として走る
+        for sql in [
+            "SELECT 1 /*!99999 ' */ ; COMMIT; DROP TABLE orders; SELECT 1 /*!99999 ' */",
+            "SELECT 1 /*!50000 1 */",
+            "SELECT /*+ ' */ 1; DROP TABLE t; SELECT '1",
+            "SELECT 1 /*M!100100 ' */; DELETE FROM t; SELECT '",
+        ] {
+            assert_eq!(
+                classify_sql(MY, sql).expect_err("断ること"),
+                NO_EXEC_COMMENT,
+                "{sql}"
+            );
+        }
+        // 普通のコメントや、文字列の中の同じ並びはこれまでどおり
+        assert_eq!(kind("SELECT 1 /* ! */"), SqlKind::Read);
+        assert_eq!(kind("SELECT '/*!99999 x */'"), SqlKind::Read);
+        // PostgreSQL・SQLiteにはこの書き方が無いので、普通のコメントとして読む
+        assert_eq!(
+            classify_sql(Dialect::POSTGRESQL, "SELECT 1 /*!99999 x */"),
+            Ok(SqlKind::Read)
+        );
+    }
+
+    #[test]
+    fn sqliteの角かっこの名前で文の切れ目をごまかしたものは断る() {
+        let sql = "SELECT 1 AS [a'] ; DELETE FROM users; SELECT 1 AS ['b]";
+        assert_eq!(
+            classify_sql(Dialect::SQLITE, sql).expect_err("断ること"),
+            SINGLE_ONLY
+        );
+        // 角かっこの中の ; や ' は名前の一部
+        assert_eq!(
+            classify_sql(Dialect::SQLITE, "SELECT 1 AS [a;'b]"),
+            Ok(SqlKind::Read)
+        );
+        // 閉じていない角かっこは、区切りを判断できないので通さない
+        assert_eq!(
+            classify_sql(Dialect::SQLITE, "SELECT 1 AS [a; DELETE FROM users").expect_err("断ること"),
+            SINGLE_ONLY
+        );
+    }
+
+    #[test]
+    fn 別のファイルをつなぐ文は断る() {
+        for sql in [
+            "ATTACH DATABASE '/tmp/other.db' AS o",
+            "attach '/tmp/other.db' as o",
+            "DETACH DATABASE o",
+        ] {
+            assert_eq!(
+                classify_sql(Dialect::SQLITE, sql).expect_err("断ること"),
+                NO_SESSION_CONTROL,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
     fn delimiterで中に並べた文も拒否する() {
         // 字句の上では1文でも、サーバーは中の文を順に実行する
         for sql in [
@@ -417,8 +498,11 @@ mod tests {
 
     #[test]
     fn 字面を変えた読み取り以外は読み取りにしない() {
-        // MariaDBの実行可能コメント
-        assert_ne!(kind("SELECT * FROM users /*M! FOR UPDATE */"), SqlKind::Read);
+        // MariaDBの実行可能コメント (書き方そのものを受け付けない)
+        assert_eq!(
+            classify_sql(MY, "SELECT * FROM users /*M! FOR UPDATE */").expect_err("断ること"),
+            NO_EXEC_COMMENT
+        );
         // 括弧の中の INTO OUTFILE
         assert_ne!(
             kind("(SELECT * FROM users LIMIT 1 INTO OUTFILE '/tmp/x')"),
@@ -737,5 +821,142 @@ mod tests {
         );
 
         cleanup(&path);
+    }
+
+    /// AI用の接続で `run_query` を直に呼ぶ (`classify_sql` の判定を通さない)
+    async fn run_raw(
+        sessions: &Sessions,
+        qlog: &QueryLog,
+        id: &str,
+        sql: &str,
+        wrap: TxnWrap,
+    ) -> Result<crate::models::RunOutput, String> {
+        crate::sessions::run_query(
+            sessions,
+            qlog,
+            id,
+            None,
+            sql,
+            0,
+            None,
+            None,
+            wrap,
+            None,
+            30,
+            &Default::default(),
+        )
+        .await
+    }
+
+    /**
+     * 「更新も許可」したSQLiteの接続で、**判定をすり抜けても**
+     * 2文目・確認なしの更新・別ファイルのつなぎ込みが通らないことを見る。
+     *
+     * SQLiteは接続を読み取り専用で張れない (更新を許可しているので) ため、
+     * SQLite自身に文を区切らせる守り (`db::sqlite_ai_guard`) だけが頼り
+     */
+    #[tokio::test]
+    async fn sqliteの更新も許可した接続でも判定をすり抜けた文は通らない() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("quelio_mcp_w_{}.db", std::process::id()));
+        let other = dir.join(format!("quelio_mcp_o_{}.db", std::process::id()));
+        cleanup(&path);
+        cleanup(&other);
+        std::fs::File::create(&path).expect("作れること");
+        std::fs::File::create(&other).expect("作れること");
+
+        let sessions = Sessions::default();
+        let cancel = CancelRegistry::default();
+        let qlog = QueryLog::default();
+        let jobs = CsvJobs::default();
+        crate::sessions::connect(
+            &sessions,
+            &cancel,
+            &qlog,
+            &jobs,
+            "setup".into(),
+            sqlite_profile("setup", &path, false),
+        )
+        .await
+        .expect("繋がること");
+        run_raw(
+            &sessions,
+            &qlog,
+            "setup",
+            "CREATE TABLE users(id INTEGER, name TEXT)",
+            TxnWrap::None,
+        )
+        .await
+        .expect("表が作れること");
+        run_raw(
+            &sessions,
+            &qlog,
+            "setup",
+            "INSERT INTO users VALUES (1, 'a'), (2, 'b')",
+            TxnWrap::None,
+        )
+        .await
+        .expect("入れられること");
+
+        let ai = super::super::session::ai_profile(
+            &sqlite_profile("開発DB", &path, false),
+            AiAccess::Write,
+        );
+        assert!(!ai.read_only);
+        crate::sessions::connect(&sessions, &cancel, &qlog, &jobs, "mcp:w".into(), ai)
+            .await
+            .expect("繋がること");
+
+        // 字句解析を取り違えさせる形。読み取りとしても、更新としても2文目は通らない
+        let tricky = "SELECT 1 AS [a'] ; DELETE FROM users; SELECT 1 AS ['b]";
+        for wrap in [TxnWrap::ReadOnly, TxnWrap::None] {
+            let err = run_raw(&sessions, &qlog, "mcp:w", tricky, wrap)
+                .await
+                .expect_err("断ること");
+            assert!(!err.is_empty());
+        }
+        let err = run_raw(&sessions, &qlog, "mcp:w", "SELECT 1; DELETE FROM users", TxnWrap::None)
+            .await
+            .expect_err("断ること");
+        assert_eq!(err, SINGLE_ONLY);
+
+        // 読み取りとして来た更新は、SQLiteが書き換えると言えば断る
+        let err = run_raw(&sessions, &qlog, "mcp:w", "DELETE FROM users", TxnWrap::ReadOnly)
+            .await
+            .expect_err("断ること");
+        assert_eq!(err, READ_ONLY_ONLY);
+
+        // 別のファイルはつなげない
+        let attach = format!("ATTACH DATABASE '{}' AS o", other.to_string_lossy());
+        for wrap in [TxnWrap::ReadOnly, TxnWrap::None] {
+            // 実行の段で断られたものは、結果の中のエラーとして返る
+            let res = run_raw(&sessions, &qlog, "mcp:w", &attach, wrap).await;
+            let refused = match &res {
+                Err(_) => true,
+                Ok(out) => out.error.as_deref().is_some_and(|e| e.contains("attached")),
+            };
+            assert!(refused, "つなげないこと: {res:?}");
+        }
+
+        // 1文の読み取りは、これまでどおり通る
+        let out = run_raw(
+            &sessions,
+            &qlog,
+            "mcp:w",
+            "SELECT count(*) FROM users -- 数える\n",
+            TxnWrap::ReadOnly,
+        )
+        .await
+        .expect("読めること");
+        assert_eq!(out.statements[0].result.rows[0][0], Some("2".to_string()));
+
+        // 行は1つも消えていない
+        let after = run_raw(&sessions, &qlog, "setup", "SELECT count(*) FROM users", TxnWrap::None)
+            .await
+            .expect("読めること");
+        assert_eq!(after.statements[0].result.rows[0][0], Some("2".to_string()));
+
+        cleanup(&path);
+        cleanup(&other);
     }
 }

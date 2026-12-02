@@ -379,6 +379,28 @@ pub(super) fn lex(d: Dialect, sql: &str) -> Lexed {
                     None => rest_as_hidden!(i, format!("引用符 {c} が閉じられていません")),
                 }
             }
+            /*
+             * SQLiteの `[名前]` は識別子の引用符。中にはエスケープも二重化も無く、
+             * 最初の `]` で閉じる。ここを普通の文字として読むと、
+             * `SELECT 1 AS [a'] ; DELETE …` の `'` を文字列の始まりと取り違え、
+             * 後ろの DELETE を見落とす
+             */
+            '[' if d.bracket_ident => {
+                let Some(close) = chars[i + 1..].iter().position(|c| *c == ']') else {
+                    rest_as_hidden!(i, "角かっこ [ が閉じられていません".to_string());
+                };
+                let end = i + 1 + close + 1;
+                flush!();
+                let mut tok = Tok::hidden(chars[i..end].iter().collect());
+                tok.ident = Some(
+                    chars[i + 1..end - 1]
+                        .iter()
+                        .collect::<String>()
+                        .to_uppercase(),
+                );
+                toks.push(tok);
+                i = end;
+            }
             // 直前が識別子の一部なら `a$b$c` という名前なので引用符ではない
             '$' if d.dollar_quote && !ident_before(&chars, i) => {
                 let Some(tag) = dollar_tag(&chars[i..]) else {
@@ -508,6 +530,41 @@ pub fn split_sql(d: Dialect, sql: &str) -> SplitSql {
         stmts,
         unterminated: lexed.unterminated,
     }
+}
+
+/// MySQLの実行可能コメント (`/*!…*/` `/*M!…*/` `/*+…*/`) を含むか。
+///
+/// 中身を実行するかどうかはサーバーの版や種類 (MySQL / MariaDB) で変わる
+/// (`/*!99999 … */` は今の版ではただのコメント、MariaDBは `/*+` を読まない)。
+/// こちらは中身を実行する側に倒して読むので、実行されない側だった場合に
+/// 中の引用符の読み方がサーバーと食い違い、文の切れ目を見誤る。
+/// 書き方を選べる相手 (AI連携) からは、これを含むSQLは受け付けない
+pub fn has_exec_comment(d: Dialect, sql: &str) -> bool {
+    if !d.exec_comment {
+        return false;
+    }
+    // 実行可能コメントの目印は、それだけで1つの字句になっている (`lex` を参照)。
+    // 普通のブロックコメントはこの形では始まらない (始まれば目印の側で読まれる)
+    lex(d, sql).toks.iter().any(|t| {
+        t.hidden
+            && ["/*!", "/*+", "/*M!", "/*m!"]
+                .iter()
+                .any(|h| t.raw.starts_with(h))
+    })
+}
+
+/// 引用符の外にバックスラッシュがあるか。
+///
+/// psql と mysql クライアントは、引用符の外の `\` を手元で実行する命令
+/// (`\!` でシェル、`\o |…` でパイプなど) として読む。
+/// `comments` が真なら、コメントの中も外として数える
+/// (mysql クライアントはコメントの中の命令も読むことがあるので、そちらへ倒す)
+pub fn backslash_outside_quotes(d: Dialect, sql: &str, comments: bool) -> bool {
+    lex(d, sql).toks.iter().any(|t| {
+        let is_comment = t.hidden
+            && (t.raw.starts_with("--") || t.raw.starts_with('#') || t.raw.starts_with("/*"));
+        (!t.hidden || (comments && is_comment)) && t.raw.contains('\\')
+    })
 }
 
 /// 文単位に分割した結果だけを返す。

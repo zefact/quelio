@@ -5,6 +5,7 @@ import { envColor, envLabel } from "../types";
 import type { ConnectionEnv } from "../types";
 import { writeClipboard } from "../gridCopy";
 import { imeBusy } from "../ime";
+import { visibleSql } from "../aiApprovalText";
 
 interface Props {
   item: AiApproval;
@@ -19,7 +20,7 @@ interface Props {
  * 通してしまったときの損が大きいので、ふつうの確認ダイアログとは作法を変える:
  * - 既定のフォーカスは「拒否」。Esc も拒否
  * - **Enterでは許可できない** (打鍵の流れで通ってしまうのを防ぐ)
- * - 実行されるSQLを全文そのまま出す (省略しない)
+ * - 実行されるSQLを全文出す (省略しない)。見えない文字や空行の山は印にする
  * - 残り時間を出す。答えなければ時間切れで拒否になる
  */
 export function AiApprovalDialog({ item, onDeny, onAllow }: Props) {
@@ -31,6 +32,8 @@ export function AiApprovalDialog({ item, onDeny, onAllow }: Props) {
     denyRef.current?.focus();
   }, [item.requestId]);
 
+  // 空行の山や見えない文字で後半を隠せないよう、表示の形を整える
+  const shown = visibleSql(item.sql);
   const env = (item.env ?? undefined) as ConnectionEnv | undefined;
   const isProd = item.env === "prod";
 
@@ -104,7 +107,12 @@ export function AiApprovalDialog({ item, onDeny, onAllow }: Props) {
           )}
 
           <div className="ai-approval-sql-head">
-            <span className="field-label">実行されるSQL</span>
+            <span className="field-label">
+              実行されるSQL
+              <span className="ai-approval-size">
+                {shown.lines}行 / {item.sql.length}文字
+              </span>
+            </span>
             <button
               className="btn-ghost"
               onClick={() => void writeClipboard(item.sql)}
@@ -112,7 +120,23 @@ export function AiApprovalDialog({ item, onDeny, onAllow }: Props) {
               コピー
             </button>
           </div>
-          <pre className="ai-approval-sql mono">{item.sql}</pre>
+          {shown.replaced && (
+            <div className="column-warn">
+              長い空白・空行や、見えない文字が含まれていたため、
+              印に置き換えて表示しています。後ろに続きが無いか確かめてください。
+            </div>
+          )}
+          <pre className="ai-approval-sql mono">
+            {shown.pieces.map((p, i) =>
+              p.mark ? (
+                <span key={i} className="ai-approval-mark">
+                  {p.text}
+                </span>
+              ) : (
+                p.text
+              )
+            )}
+          </pre>
 
           <span className="field-note">
             許可するとそのまま実行されます。答えないまま時間が過ぎると、

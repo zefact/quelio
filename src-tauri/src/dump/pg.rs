@@ -14,7 +14,7 @@ use futures_util::TryStreamExt;
 use sqlx::postgres::{PgConnection, PgRow};
 use sqlx::{AssertSqlSafe, Row};
 
-use super::sql::{dq_ident, pg_name, std_literal, topo_order};
+use super::sql::{comment_text, dq_ident, pg_name, std_literal, topo_order};
 use super::{Mode, Out, Progress, CHUNK};
 use crate::db::format_db_error;
 use crate::models::ExportTable;
@@ -695,6 +695,8 @@ pub async fn export(
 }
 
 fn header(database: &str) -> String {
+    // コメント行に入るので、改行で行の外へ出られないようにする
+    let database = comment_text(database);
     format!(
         "-- Quelio SQLダンプ (PostgreSQL)\n\
          -- データベース: {database}\n\
@@ -715,7 +717,7 @@ fn header(database: &str) -> String {
 /// CREATE TABLE 文 (列・CHECK・パーティション・コメント)
 fn create_table(r: &Rel, rels: &[Rel], cols: &[Column], cons: &[Constraint]) -> String {
     let full = r.full();
-    let mut out = format!("\n--\n-- テーブル {full}\n--\n\n");
+    let mut out = format!("\n--\n-- テーブル {}\n--\n\n", comment_text(&full));
     let parent = r.parent.and_then(|o| rels.iter().find(|x| x.oid == o));
     let unlogged = if r.unlogged { "UNLOGGED " } else { "" };
     if let (Some(parent), Some(bound)) = (parent, &r.bound) {
@@ -787,7 +789,10 @@ async fn copy_table(
     }
     let list = cols.join(", ");
     let full = r.full();
-    out.text(&format!("\n--\n-- データ {full}\n--\n\nCOPY {full} ({list}) FROM stdin;\n"))
+    out.text(&format!(
+        "\n--\n-- データ {}\n--\n\nCOPY {full} ({list}) FROM stdin;\n",
+        comment_text(&full)
+    ))
         .await?;
     let sql = format!("COPY {full} ({list}) TO STDOUT");
     let mut buf: Vec<u8> = Vec::with_capacity(CHUNK + CHUNK / 4);

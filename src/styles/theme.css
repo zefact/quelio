@@ -15,6 +15,9 @@
   --bg: #0c0e14;
   --bg-panel: #12151d;
   --bg-card: rgba(var(--ink), 0.03);
+  /* DBウィンドウのタブの帯と、選んでいるタブの面 (帯を沈め、選んだタブを浮かせる) */
+  --tabbar-bg: rgba(0, 0, 0, 0.32);
+  --tab-active-bg: #1a1f2c;
   --border: rgba(var(--ink), 0.08);
   --border-strong: rgba(var(--ink), 0.14);
   --text: #e7eaf2;
@@ -127,6 +130,8 @@ html[data-theme="light"] {
   --bg: #f2f3f7;
   --bg-panel: #ffffff;
   --bg-card: rgba(17, 24, 39, 0.03);
+  --tabbar-bg: rgba(17, 24, 39, 0.065);
+  --tab-active-bg: #f8f9fc;
   --border: rgba(17, 24, 39, 0.1);
   --border-strong: rgba(17, 24, 39, 0.2);
   --text: #1f2430;

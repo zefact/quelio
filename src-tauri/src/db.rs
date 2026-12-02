@@ -272,6 +272,81 @@ pub async fn connect_sqlite(path: &str, read_only: bool) -> Result<SqliteConnect
         .map_err(format_db_error)
 }
 
+/// AI連携から来たSQLが1文か (`SqliteGuard::Single`)、または
+/// 1文で読み取りか (`SqliteGuard::ReadOnly`) を、SQLite自身の構文解析で確かめる。
+///
+/// SQLiteのドライバは文字列の中の文をすべて順に実行し、サーバー側で
+/// 2文目を弾く仕組み (プリペアド) も無い。Quelioの字句解析が書き方を
+/// 取り違えると、確認なしに後ろの文が走る。ここでは実際に実行する
+/// SQLite自身に文を区切らせ、その結果で判断する。
+///
+/// あわせて、この接続では別のデータベースファイルをつなげないようにする
+/// (`ATTACH` は読み取り扱いなので、つなげると公開していないファイルまで読める)
+pub async fn sqlite_ai_guard(
+    conn: &mut SqliteConnection,
+    sql: &str,
+    want: SqliteGuard,
+) -> Result<(), String> {
+    use libsqlite3_sys as ffi;
+    use std::ffi::{c_char, CStr, CString};
+
+    let text = CString::new(sql).map_err(|_| "SQLに使えない文字 (NUL) が含まれています")?;
+    let mut handle = conn.lock_handle().await.map_err(|e| e.to_string())?;
+    let db = handle.as_raw_handle().as_ptr();
+
+    // SAFETY: 接続はロックしてあり、この間は他から使われない。
+    // 準備した文はその場で片付け、ポインタは text が生きている間だけ使う
+    unsafe {
+        ffi::sqlite3_limit(db, ffi::SQLITE_LIMIT_ATTACHED, 0);
+
+        let mut rest: *const c_char = text.as_ptr();
+        let mut seen = 0usize;
+        loop {
+            let mut stmt: *mut ffi::sqlite3_stmt = std::ptr::null_mut();
+            let mut next: *const c_char = std::ptr::null();
+            let rc = ffi::sqlite3_prepare_v2(db, rest, -1, &mut stmt, &mut next);
+            if rc != ffi::SQLITE_OK {
+                ffi::sqlite3_finalize(stmt);
+                if seen > 0 {
+                    // 2文目があって、それが壊れている
+                    return Err(crate::mcp::SINGLE_ONLY.to_string());
+                }
+                let msg = CStr::from_ptr(ffi::sqlite3_errmsg(db))
+                    .to_string_lossy()
+                    .into_owned();
+                return Err(msg);
+            }
+            // 残りが空白とコメントだけなら、文は出てこない
+            if stmt.is_null() {
+                break;
+            }
+            let read_only = ffi::sqlite3_stmt_readonly(stmt) != 0;
+            ffi::sqlite3_finalize(stmt);
+            seen += 1;
+            if seen > 1 {
+                return Err(crate::mcp::SINGLE_ONLY.to_string());
+            }
+            if want == SqliteGuard::ReadOnly && !read_only {
+                return Err(crate::mcp::READ_ONLY_ONLY.to_string());
+            }
+            if next.is_null() || *next == 0 {
+                break;
+            }
+            rest = next;
+        }
+    }
+    Ok(())
+}
+
+/// `sqlite_ai_guard` で何を確かめるか
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqliteGuard {
+    /// 1文であること
+    Single,
+    /// 1文で、データベースを書き換えないこと
+    ReadOnly,
+}
+
 /// PostgreSQLはどこかのDBに接続する必要があるため、
 /// 未指定時は候補を順に試す: 指定DB → postgres → ユーザー名 → template1。
 /// 成功した接続と実際に接続したDB名を返す。

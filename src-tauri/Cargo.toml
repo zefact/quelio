@@ -1,6 +1,6 @@
 [package]
 name = "quelio"
-version = "1.0.4"
+version = "1.0.5"
 description = "Quelio - MySQL / PostgreSQL / SQLite / Valkey 対応のデスクトップDBクライアント"
 authors = ["ZEFACT Co., Ltd."]
 license = "MIT"
@@ -28,9 +28,12 @@ serde_json = "1"
 zeroize = { version = "1", features = ["alloc"] }
 tokio = { version = "1.53.1", features = ["full"] }
 sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "tls-rustls", "mysql", "postgres", "sqlite", "chrono", "rust_decimal", "uuid", "json"] }
+# AI連携から来たSQLを、SQLite自身の構文解析で1文か・読み取りかを確かめるために使う。
+# sqlxが使っているものと同じ版にそろえる (同じCライブラリを二重に持てない)
+libsqlite3-sys = "0.37"
 # 結果セットを1ページ分だけストリームで読み取るために使う (sqlxが返すStreamの操作用)
 futures-util = "0.3"
-russh = "0.65.1"
+russh = "0.65.4"
 redis = { version = "1.8.1", default-features = false, features = ["tokio-comp"] }
 # Valkey TLS (AWS ElastiCache等のin-transit暗号化) 用。
 # redisクレートのTLSはinsecure時にSNIを送らずAWSに接続を切られるため、

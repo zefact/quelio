@@ -97,6 +97,9 @@ pub struct Dialect {
     /// mysqlクライアントの命令で、トリガーやストアドの中の ; を区切りにしないために使う。
     /// サーバーへは送らない (送ると構文エラーになる)
     pub delimiter_command: bool,
+    /// `[名前]` が識別子の引用符か (SQLite)。
+    /// 中の `'` や `;` を文字列・区切りと読み違えると、文の切れ目を見誤る
+    pub bracket_ident: bool,
 }
 
 impl Dialect {
@@ -110,6 +113,7 @@ impl Dialect {
         exec_comment: true,
         nested_comment: false,
         delimiter_command: true,
+        bracket_ident: false,
     };
     pub const POSTGRESQL: Dialect = Dialect {
         backslash_escape: false,
@@ -121,6 +125,7 @@ impl Dialect {
         exec_comment: false,
         nested_comment: true,
         delimiter_command: false,
+        bracket_ident: false,
     };
     pub const SQLITE: Dialect = Dialect {
         backslash_escape: false,
@@ -132,6 +137,7 @@ impl Dialect {
         exec_comment: false,
         nested_comment: false,
         delimiter_command: false,
+        bracket_ident: true,
     };
 
     /// DBの種類から見た既定の方言。

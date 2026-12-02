@@ -62,15 +62,19 @@ impl QueryLog {
     /// SQLを1件記録する
     pub fn add(&self, connection: &str, database: &str, query: &str) {
         let time = chrono::Local::now().format("%H:%M:%S").to_string();
-        // SQL内の連続空白を1つにまとめて読みやすくする
-        let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         /*
          * パスワードはここで伏せる。
          *
          * 記録に残す入口を1つにしておけば、どの経路から実行されても
-         * 平文がコンソールや履歴に残ることはない
+         * 平文がコンソールや履歴に残ることはない。
+         *
+         * 伏せるのは、空白をまとめる **前** の形で行う。先に改行を空白にすると、
+         * 先頭の `-- メモ` が行コメントとして後ろの文まで呑み込み、
+         * `CREATE USER … PASSWORD '…'` がコメントの中に見えて伏せられない
          */
-        let query = crate::sql_secret::mask(&query);
+        let query = crate::sql_secret::mask(query);
+        // SQL内の連続空白を1つにまとめて読みやすくする
+        let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut guard = self.inner.lock().unwrap();
         let (seq, entries) = &mut *guard;
         *seq += 1;
@@ -224,5 +228,22 @@ mod tests {
             render_text(&list),
             "12:00:00\t[本番/shop]\tSELECT 1\n12:00:00\t[本番/shop]\tSELECT 2\n"
         );
+    }
+
+    #[test]
+    fn 先頭にコメントがあってもパスワードを伏せる() {
+        let log = QueryLog::default();
+        for sql in [
+            "-- 利用者を作る\nCREATE USER bob IDENTIFIED BY 'hunter2';",
+            "# メモ\nALTER USER bob IDENTIFIED BY 'hunter2'",
+            "-- メモ\nCREATE ROLE bob PASSWORD 'hunter2'",
+        ] {
+            log.add("本番", "shop", sql);
+        }
+        for e in log.entries_after(0) {
+            assert!(!e.query.contains("hunter2"), "{}", e.query);
+            // 読みやすさのため、改行はこれまでどおり空白にまとめる
+            assert!(!e.query.contains('\n'), "{}", e.query);
+        }
     }
 }

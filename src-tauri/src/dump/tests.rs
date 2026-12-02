@@ -426,3 +426,18 @@ fn export_target_commit_keeps_old_until_done() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
     assert!(!partial_path(&path).exists());
 }
+
+#[test]
+fn コメント行の名前に改行があっても行の外へ出ない() {
+    // 改行の後ろが SQL や psql の命令として流れる名前
+    let evil = "t\nDROP TABLE users;\n\\! touch /tmp/x\r\n";
+    let line = comment_text(&dq_ident(evil));
+    assert!(!line.contains('\n') && !line.contains('\r'), "{line:?}");
+    // ダンプと同じ形に組んで流し込みの分け方にかけても、文は1つも出てこない
+    let text = format!("\n--\n-- テーブル {line}\n--\n\n");
+    assert!(split(&text, Flavor::Pg).is_empty());
+    let text = format!("\n--\n-- テーブル {}\n--\n\n", comment_text(&my_ident(evil)));
+    assert!(split(&text, Flavor::Mysql).is_empty());
+    // 普通の名前はそのまま
+    assert_eq!(comment_text("\"public\".\"顧客\""), "\"public\".\"顧客\"");
+}

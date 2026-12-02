@@ -122,6 +122,15 @@ pub fn ai_profile(profile: &ConnectionProfile, access: AiAccess) -> ConnectionPr
     p
 }
 
+/// AI連携のために張った接続か (`ai_profile` で作ったものか)。
+///
+/// 実行の経路では、これを見てSQLの送り方を厳しくする。
+/// 利用者が同じ印で始まる名前を付けた接続も当てはまるが、
+/// 守りが一段厚くなるだけで、緩む向きには働かない
+pub fn is_ai_profile(profile: &ConnectionProfile) -> bool {
+    profile.name.starts_with(AI_MARK)
+}
+
 /// 最後に使われてから切る対象になったものを選ぶ。
 ///
 /// 時刻を渡す形にしてあるので、待たずに試せる

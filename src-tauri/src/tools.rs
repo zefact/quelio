@@ -657,6 +657,21 @@ pub async fn start_import(
             "この接続ではSQLダンプの出力・実行は使えません".to_string(),
         ));
     }
+    /*
+     * psql / mysql は、ファイルの中の `\!` などの命令を手元のPCで実行する。
+     * 受け取ったダンプに仕込まれていても動かないよう、流す前に読んで確かめる
+     * (大きなファイルでも画面が止まらないよう、別のスレッドで読む)
+     */
+    let flavor = if ep.db_type == DbType::Mysql {
+        crate::dump::split::Flavor::Mysql
+    } else {
+        crate::dump::split::Flavor::Pg
+    };
+    let check_path = file_path.clone();
+    tokio::task::spawn_blocking(move || crate::dump::client_guard::check_file(&check_path, flavor))
+        .await
+        .map_err(|e| fail(format!("ファイルを確かめられませんでした: {e}")))?
+        .map_err(&fail)?;
     let mut cmd = match ep.db_type {
         DbType::Valkey | DbType::Sqlite => unreachable!(),
         DbType::Mysql => {

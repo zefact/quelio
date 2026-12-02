@@ -9,6 +9,8 @@
 //! - PostgreSQL は COPY で読み書きする (1行ずつのINSERTより桁違いに速い)
 //! - 流し込みでは、ファイルを読んで文に分ける処理と、実行する処理を別々に動かす
 
+/// 外部ツールへ流す前の、クライアント命令の確かめ
+pub mod client_guard;
 pub mod mysql;
 pub mod pg;
 pub mod restore;
