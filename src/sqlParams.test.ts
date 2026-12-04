@@ -46,6 +46,48 @@ describe("extractParams", () => {
   });
 });
 
+describe("MySQL のユーザー変数", () => {
+  it("SET で値を入れて PREPARE で使う変数はパラメータにしない", () => {
+    const sql = [
+      "SET NAMES utf8mb4;",
+      "SET @sql = (",
+      "  SELECT IF(COUNT(*) > 0, 'ALTER TABLE t DROP INDEX a', 'DO 0')",
+      "  FROM information_schema.STATISTICS WHERE TABLE_NAME = 't'",
+      ");",
+      "PREPARE stmt FROM @sql;",
+      "EXECUTE stmt;",
+      "DEALLOCATE PREPARE stmt;",
+    ].join("\n");
+    expect(extractParams(sql, "mysql")).toEqual([]);
+  });
+
+  it("値の入れ方 (SET の並び・:=・INTO) を見分ける", () => {
+    expect(extractParams("SET @a = 1, @B = @a + 1; SELECT @b", "mysql")).toEqual([]);
+    expect(extractParams("SELECT @n := @n + 1 FROM t", "mysql")).toEqual([]);
+    expect(
+      extractParams("SELECT a, b INTO @x, @y FROM t; SELECT @x + @y", "mysql")
+    ).toEqual([]);
+  });
+
+  it("値を入れずに使うだけの @名前 は、これまでどおりパラメータ", () => {
+    expect(extractParams("SELECT * FROM t WHERE id = @id", "mysql")).toEqual(["id"]);
+    // 比較の = や、SET の右辺の括弧の中の @名前 は値を入れていない
+    expect(extractParams("SELECT * FROM t WHERE @id = id", "mysql")).toEqual(["id"]);
+    expect(
+      extractParams("SET @a = IF(@flag, 1, 0); SELECT @a", "mysql")
+    ).toEqual(["flag"]);
+    expect(extractParams("UPDATE t SET a = @v WHERE id = 1", "mysql")).toEqual(["v"]);
+    // INTO の並びのあとの @名前 は値を入れていない
+    expect(
+      extractParams("SELECT a INTO @x FROM t WHERE b = @b", "mysql")
+    ).toEqual(["b"]);
+  });
+
+  it("PostgreSQL・SQLite では今までどおり拾う", () => {
+    expect(extractParams("SET @a = 1", "sqlite")).toEqual(["a"]);
+  });
+});
+
 describe("extractParams の接続先ごとの読み方", () => {
   it("PostgreSQL では $タグ$ … $タグ$ の中を拾わない", () => {
     const sql =

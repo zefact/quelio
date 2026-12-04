@@ -1272,6 +1272,21 @@
 
 .query-error {
   margin-top: 0;
+  /* 長いエラーでも、下の結果に押されて縮まないようにする */
+  flex-shrink: 0;
+}
+
+/*
+ * 途中の文でエラーになったときは、エラーの下にそこまでの結果 (表・実行計画・
+ * 0行の知らせ・実行完了) が続く。くっついて見えないよう間を空ける
+ * (実行完了の知らせは自分の上の余白を決めているので、そちらも合わせる)
+ */
+.query-error + * {
+  margin-top: 10px;
+}
+
+.query-error + .result-banner.exec-result {
+  margin-top: 10px;
 }
 
 .null-cell {

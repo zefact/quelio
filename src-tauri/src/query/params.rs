@@ -159,6 +159,111 @@ fn fill_code(d: Dialect, code: &str, values: &std::collections::HashMap<String, 
     out
 }
 
+/**
+ * MySQLのユーザー変数のうち、SQLの中で値を入れているものの名前 (小文字)。
+ *
+ * `SET @x = …` / `SET @a = 1, @b = 2` / `@x := …` / `… INTO @a, @b` の形。
+ * こうした `@名前` は変数として使っているので、パラメータとして置き換えない
+ * (画面側の sqlParams.ts の `userVars` と同じ見分け方)。
+ * MySQL以外では `@` はユーザー変数ではないので、空を返す
+ */
+pub fn assigned_user_vars(d: Dialect, sql: &str) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    // `#` のコメントと実行可能コメントがあるのはMySQLの方言だけ
+    if !(d.hash_comment && d.exec_comment) {
+        return out;
+    }
+    // 文字列・コメントは中身を伏せ、値の1字 (`0`) に置き換えて読む
+    let mut code = String::new();
+    for t in &lex(d, sql).toks {
+        if t.semi {
+            code.push(';');
+        } else if t.hidden {
+            let comment = t.raw.starts_with("--") || t.raw.starts_with('#') || t.raw.starts_with("/*");
+            code.push_str(if comment || t.raw.is_empty() { " " } else { " 0 " });
+        } else {
+            code.push_str(&t.raw);
+        }
+    }
+    let chars: Vec<char> = code.chars().collect();
+    let n = chars.len();
+    let next_non_space = |mut j: usize| {
+        while j < n && chars[j].is_whitespace() {
+            j += 1;
+        }
+        j
+    };
+    let mut head = String::new();
+    let mut prev = String::new();
+    let mut depth = 0usize;
+    let mut in_into = false;
+    let mut i = 0;
+    while i < n {
+        let c = chars[i];
+        if c == '@' {
+            if chars.get(i + 1) == Some(&'@') {
+                i += 2;
+                while i < n && name_char(chars[i]) {
+                    i += 1;
+                }
+                prev = "lit".into();
+                continue;
+            }
+            if chars.get(i + 1).copied().is_some_and(name_start) {
+                let mut j = i + 2;
+                while j < n && name_char(chars[j]) {
+                    j += 1;
+                }
+                let name: String = chars[i + 1..j].iter().collect();
+                let after = next_non_space(j);
+                let walrus = chars.get(after) == Some(&':') && chars.get(after + 1) == Some(&'=');
+                let into = in_into && (prev == "INTO" || prev == ",");
+                let set = head == "SET"
+                    && depth == 0
+                    && (prev == "SET" || prev == ",")
+                    && chars.get(after) == Some(&'=');
+                if walrus || into || set {
+                    out.insert(name.to_lowercase());
+                }
+                prev = "var".into();
+                i = j;
+                continue;
+            }
+        }
+        if name_start(c) {
+            let mut j = i + 1;
+            while j < n && name_char(chars[j]) {
+                j += 1;
+            }
+            let word: String = chars[i..j].iter().collect::<String>().to_uppercase();
+            if head.is_empty() {
+                head = word.clone();
+            }
+            in_into = word == "INTO";
+            prev = word;
+            i = j;
+            continue;
+        }
+        if !c.is_whitespace() {
+            match c {
+                ';' => {
+                    head.clear();
+                    depth = 0;
+                }
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if c != ',' {
+                in_into = false;
+            }
+            prev = c.to_string();
+        }
+        i += 1;
+    }
+    out
+}
+
 /// SQL中のパラメータ (`:name` / `@name`) を値に置き換える。
 ///
 /// 文字列リテラルとコメントの中は置き換えない (字句解析は分割と同じもの)。
@@ -172,6 +277,15 @@ pub fn substitute_params(
     if values.is_empty() {
         return sql.to_string();
     }
+    // SQLの中で値を入れている MySQL のユーザー変数は、パラメータではない
+    let vars = assigned_user_vars(d, sql);
+    let filtered;
+    let values = if vars.is_empty() {
+        values
+    } else {
+        filtered = without_user_vars(values, &vars);
+        &filtered
+    };
     let lexed = lex(d, sql);
     let mut out = String::with_capacity(sql.len());
     for t in &lexed.toks {
@@ -182,4 +296,16 @@ pub fn substitute_params(
         }
     }
     out
+}
+
+/// 値を入れているユーザー変数の名前を、パラメータの値から除く
+pub fn without_user_vars(
+    values: &std::collections::HashMap<String, ParamValue>,
+    vars: &std::collections::HashSet<String>,
+) -> std::collections::HashMap<String, ParamValue> {
+    values
+        .iter()
+        .filter(|(k, _)| !vars.contains(&k.to_lowercase()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }

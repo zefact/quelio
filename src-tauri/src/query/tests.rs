@@ -287,6 +287,41 @@ fn パラメータを値に置き換える() {
 }
 
 #[test]
+fn mysqlで値を入れているユーザー変数は置き換えない() {
+    let d = Dialect::MYSQL;
+    let sql = "SET @sql = (SELECT IF(COUNT(*) > 0, 'ALTER TABLE t DROP INDEX a', 'DO 0') FROM t);\n\
+               PREPARE stmt FROM @sql;";
+    assert_eq!(
+        assigned_user_vars(d, sql),
+        ["sql".to_string()].into_iter().collect()
+    );
+    // 画面から同じ名前の値が届いても、変数のまま残す
+    let v = vals(&[("sql", "x", "raw"), ("id", "7", "auto")]);
+    assert_eq!(substitute_params(d, sql, &v), sql);
+    for (sql, want) in [
+        ("SET @a = 1, @B = @a + 1", vec!["a", "b"]),
+        ("SELECT @n := @n + 1 FROM t", vec!["n"]),
+        ("SELECT a, b INTO @x, @y FROM t WHERE c = @c", vec!["x", "y"]),
+        // 比較の = や、右辺の括弧の中の @名前 は値を入れていない
+        ("SELECT * FROM t WHERE @id = id", vec![]),
+        ("SET @a = IF(@flag, 1, 0)", vec!["a"]),
+        ("UPDATE t SET a = @v", vec![]),
+        // 文字列の中は見ない
+        ("SELECT 'SET @a = 1'", vec![]),
+    ] {
+        let want: std::collections::HashSet<String> = want.into_iter().map(String::from).collect();
+        assert_eq!(assigned_user_vars(d, sql), want, "{sql}");
+    }
+    // 値を入れずに使うだけの @名前 は、これまでどおり置き換える
+    assert_eq!(
+        substitute_params(d, "SELECT * FROM t WHERE id = @id", &v),
+        "SELECT * FROM t WHERE id = 7"
+    );
+    // MySQL以外では @ はユーザー変数ではない
+    assert!(assigned_user_vars(Dialect::POSTGRESQL, "SET @a = 1").is_empty());
+}
+
+#[test]
 fn 文字列とコメントの中は置き換えない() {
     let d = Dialect::POSTGRESQL;
     let v = vals(&[("a", "x", "auto")]);

@@ -1248,6 +1248,18 @@ pub async fn run_query(
      * この検証で return するとトランザクションが開いたまま残るため
      * (この検証はサーバーへ何も送らないので、BEGIN の前でも結果は変わらない)
      */
+    /*
+     * `SET @sql = …;` と `PREPARE stmt FROM @sql;` のように、値を入れる文と使う文が
+     * 分かれていても見分けられるよう、ユーザー変数はSQL全体から探して除く
+     */
+    let user_vars = query::assigned_user_vars(dialect, sql);
+    let params_without_vars;
+    let params = if user_vars.is_empty() {
+        params
+    } else {
+        params_without_vars = query::without_user_vars(params, &user_vars);
+        &params_without_vars
+    };
     let filled: Vec<String> = stmts
         .iter()
         .map(|s| query::substitute_params(dialect, s, params))

@@ -28,6 +28,12 @@ interface ScanOpts {
   backslash: boolean;
   /** `$タグ$ … $タグ$` の引用 (PostgreSQL) */
   dollarQuote: boolean;
+  /**
+   * `@名前` がユーザー変数になる (MySQL)。
+   * SQLの中で値を入れている `@名前` (`SET @x = …` / `@x := …` / `INTO @x`) は
+   * 変数として使っているので、パラメータにしない
+   */
+  userVars: boolean;
 }
 
 /**
@@ -42,6 +48,7 @@ function scanOptsFor(dbType?: DbType): ScanOpts {
         dashNeedsSpace: false,
         backslash: false,
         dollarQuote: true,
+        userVars: false,
       };
     case "sqlite":
       return {
@@ -49,6 +56,7 @@ function scanOptsFor(dbType?: DbType): ScanOpts {
         dashNeedsSpace: false,
         backslash: false,
         dollarQuote: false,
+        userVars: false,
       };
     case "mysql":
       return {
@@ -56,6 +64,7 @@ function scanOptsFor(dbType?: DbType): ScanOpts {
         dashNeedsSpace: true,
         backslash: true,
         dollarQuote: false,
+        userVars: true,
       };
     default:
       return {
@@ -63,6 +72,7 @@ function scanOptsFor(dbType?: DbType): ScanOpts {
         dashNeedsSpace: false,
         backslash: true,
         dollarQuote: false,
+        userVars: true,
       };
   }
 }
@@ -75,6 +85,8 @@ interface ParamHit {
   end: number;
   /** プレフィックスを除いた名前 */
   name: string;
+  /** `:` か `@` か */
+  prefix: ":" | "@";
 }
 
 /** 位置 i の `$` の直前が名前の一部か (`a$b$c` は名前なので引用符ではない) */
@@ -111,6 +123,25 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
     return j;
   };
 
+  /*
+   * MySQLのユーザー変数のうち、このSQLの中で値を入れているもの (小文字)。
+   * 見分けるために、直前の語・記号と、今の文の最初の語を覚えながら読む
+   */
+  const assigned = new Set<string>();
+  /** 今の文の最初の語 (大文字) */
+  let head = "";
+  /** 直前の語 (大文字) か記号。文字列などの値は "lit" */
+  let prev = "";
+  /** 括弧の深さ (SET の右辺の中の `,` を、代入の区切りと取り違えないように) */
+  let depth = 0;
+  /** `INTO` の後ろの変数の並びの中か */
+  let inInto = false;
+  const nextNonSpace = (from: number): number => {
+    let j = from;
+    while (j < n && /\s/.test(sql[j])) j++;
+    return j;
+  };
+
   while (i < n) {
     const c = sql[i];
 
@@ -134,6 +165,7 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
           i++;
         }
       }
+      prev = "lit";
       continue;
     }
 
@@ -144,6 +176,7 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
         const tag = sql.slice(i, head);
         const close = sql.indexOf(tag, head);
         i = close < 0 ? n : close + tag.length;
+        prev = "lit";
         continue;
       }
     }
@@ -170,6 +203,7 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
 
     // :param (::キャストと := は除外)
     if (c === ":") {
+      prev = ":";
       if (sql[i + 1] === ":") {
         i += 2;
         // ::type の型名を読み飛ばす (型名中の文字を誤検出しないように)
@@ -181,8 +215,9 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
       }
       if (isNameStart(i + 1)) {
         const end = readName(i + 1);
-        hits.push({ start: i, end, name: sql.slice(i + 1, end) });
+        hits.push({ start: i, end, name: sql.slice(i + 1, end), prefix: ":" });
         i = end;
+        prev = "lit";
         continue;
       }
       i++;
@@ -195,21 +230,66 @@ function scan(sql: string, opts: ScanOpts): ParamHit[] {
         i += 2;
         const end = readName(i);
         i = end;
+        prev = "lit";
         continue;
       }
       if (isNameStart(i + 1)) {
         const end = readName(i + 1);
-        hits.push({ start: i, end, name: sql.slice(i + 1, end) });
+        const name = sql.slice(i + 1, end);
+        if (opts.userVars) {
+          const after = nextNonSpace(end);
+          const isSet =
+            // @x := …
+            sql.startsWith(":=", after) ||
+            // SELECT … INTO @a, @b
+            (inInto && (prev === "INTO" || prev === ",")) ||
+            // SET @a = …, @b = … (右辺の括弧の中は数えない)
+            (head === "SET" &&
+              depth === 0 &&
+              (prev === "SET" || prev === ",") &&
+              sql[after] === "=");
+          if (isSet) assigned.add(name.toLowerCase());
+        }
+        hits.push({ start: i, end, name, prefix: "@" });
         i = end;
+        prev = "var";
         continue;
       }
       i++;
       continue;
     }
 
+    // 語 (キーワード・名前)
+    if (isNameStart(i)) {
+      const end = readName(i);
+      const word = sql.slice(i, end).toUpperCase();
+      if (head === "") head = word;
+      inInto = word === "INTO";
+      prev = word;
+      i = end;
+      continue;
+    }
+
+    if (!/\s/.test(c)) {
+      if (c === ";") {
+        head = "";
+        depth = 0;
+        inInto = false;
+      } else if (c === "(") {
+        depth++;
+      } else if (c === ")") {
+        depth = Math.max(0, depth - 1);
+      }
+      // INTO の後ろの並びは `@a, @b` と `,` で続くあいだだけ
+      if (c !== ",") inInto = false;
+      prev = c;
+    }
     i++;
   }
-  return hits;
+  // 値を入れている @名前 は、変数として使っているのでパラメータにしない
+  return hits.filter(
+    (h) => !(h.prefix === "@" && assigned.has(h.name.toLowerCase()))
+  );
 }
 
 /** SQLからパラメータ名を出現順 (重複なし) に抽出する */
