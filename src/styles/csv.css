@@ -116,6 +116,18 @@ html.macos .csv-tabs {
   font-weight: 700;
 }
 
+/* タブが無いときに高さだけを保つ空のタブ (幅は取らない) */
+.csv-tab-spacer {
+  visibility: hidden;
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-left: none;
+  border-right: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .csv-tab-name {
   overflow: hidden;
   text-overflow: ellipsis;

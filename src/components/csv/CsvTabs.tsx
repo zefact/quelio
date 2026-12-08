@@ -97,6 +97,16 @@ export function CsvTabs({
         はみ出し隠しで切られて読めなくなる
       */}
       <div className="csv-tabs-list">
+        {/*
+          タブが1つも無いときは、見えない空のタブで高さを保つ
+          (列が縮むと、信号機ボタンや下の画面との位置がずれる)
+        */}
+        {tabs.length === 0 && (
+          <div className="csv-tab csv-tab-spacer" aria-hidden>
+            <span className="csv-tab-name">{" "}</span>
+            <span className="csv-tab-close" />
+          </div>
+        )}
         {tabs.map((t, i) => (
           <div
             key={t.docId}

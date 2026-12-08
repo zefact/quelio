@@ -15,6 +15,7 @@
  *  - 乗せてから 0.35 秒待って出す。Tab で移ってきたときはすぐ出す
  *  - クリックしたら消す (押したあとも出ていると、開いたメニューに重なる)
  *  - 窓が裏に回ったら消す
+ *  - ドラッグしているあいだは出さない (掴んだ行や通りかかった行の説明が、落とし先に重なる)
  *  - 既定は対象の右端にそろえる。`tooltip-left` なら左端にそろえる
  *  - `tooltip-wide` は長いパスなどのために幅を広げる
  *
@@ -66,6 +67,8 @@ export function TooltipLayer() {
      * 押したときや、開いた画面が自動で入力欄にフォーカスしたときは出さない
      */
     let byTab = false;
+    /** ドラッグしているあいだか */
+    let dragActive = false;
 
     const clearTimer = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -88,6 +91,7 @@ export function TooltipLayer() {
         }
         return;
       }
+      if (dragActive) return;
       const el = hoveredTarget();
       if (el !== dismissed) dismissed = null;
       if (el === hovering) {
@@ -125,6 +129,8 @@ export function TooltipLayer() {
     };
     const onPointerDown = () => {
       byTab = false;
+      // ドラッグの終わりを取りこぼしても、次に押したところで戻す
+      dragActive = false;
       dismissed = hovering ?? focused;
       focused = null;
       hide();
@@ -141,6 +147,19 @@ export function TooltipLayer() {
       dismissed = hovering;
       hide();
     };
+    const onDragStart = () => {
+      dragActive = true;
+      hovering = null;
+      focused = null;
+      hide();
+    };
+    const onDragEnd = () => {
+      if (!dragActive) return;
+      dragActive = false;
+      // 落とした所の要素の説明は、いったん離れるまで出さない
+      hovering = hoveredTarget();
+      dismissed = hovering;
+    };
     const onBlur = () => {
       hovering = null;
       focused = null;
@@ -152,6 +171,10 @@ export function TooltipLayer() {
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("dragstart", onDragStart, true);
+    // drop は落とし先で、dragend は掴んだ元で起きる (元が消えていると dragend が来ない)
+    document.addEventListener("drop", onDragEnd, true);
+    document.addEventListener("dragend", onDragEnd, true);
     window.addEventListener("blur", onBlur);
     return () => {
       window.clearInterval(interval);
@@ -161,6 +184,9 @@ export function TooltipLayer() {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("dragstart", onDragStart, true);
+      document.removeEventListener("drop", onDragEnd, true);
+      document.removeEventListener("dragend", onDragEnd, true);
       window.removeEventListener("blur", onBlur);
     };
   }, []);
