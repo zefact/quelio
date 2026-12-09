@@ -99,6 +99,39 @@ export function formatSql(
   return opts.commaStyle === "leading" ? toLeadingCommas(out) : out;
 }
 
+/**
+ * 選んだ部分だけを整形する (手で整えたSQLの、直した所だけ整えたいとき)。
+ *
+ * - 選択の前後の空白 (行をまるごと選んだときの改行など) はそのまま残す
+ * - 2行目以降には、選択が始まる行の字下げを付ける。
+ *   サブクエリの中などを選んでも、周りの字下げから浮かないように
+ * - 空白しか選んでいなければ null (何もしない)
+ *
+ * `linePrefix` は、選択の始まりと同じ行で、選択より前にある文字。
+ * 整形できないときは例外を投げる
+ */
+export function formatSqlPart(
+  selected: string,
+  linePrefix: string,
+  dbType: DbType,
+  options?: SqlFormatSettings
+): string | null {
+  const lead = /^\s*/.exec(selected)?.[0] ?? "";
+  if (lead.length === selected.length) return null;
+  const trail = /\s*$/.exec(selected)?.[0] ?? "";
+  const body = selected.slice(lead.length, selected.length - trail.length);
+
+  // 整形した1行目が置かれる行の字下げ (前の行から続けて選んだときは、最後の行のもの)
+  const firstLine = (linePrefix + lead).split("\n").pop() ?? "";
+  const base = /^[ \t]*/.exec(firstLine)?.[0] ?? "";
+
+  const formatted = formatSql(body, dbType, options)
+    .split("\n")
+    .map((line, i) => (i === 0 || line === "" ? line : base + line))
+    .join("\n");
+  return lead + formatted + trail;
+}
+
 /** 例外から、画面に出す1行のメッセージを作る */
 export function formatErrorMessage(e: unknown): string {
   const msg = String(e).split("\n")[0].replace(/^Error:\s*/, "");

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatErrorMessage, formatSql } from "../sqlFormat";
+import { formatErrorMessage, formatSql, formatSqlPart } from "../sqlFormat";
 import { MOD, SHIFT } from "../keyLabel";
 import {
   checkDangerousSql,
@@ -589,6 +589,28 @@ export function QueryPanel({
   };
 
   /**
+   * 選んだ部分だけを整形する (右クリックから)。
+   *
+   * 手で整えたSQLの、直した所だけを整えたいときに使う。
+   * 2行目以降には選択が始まる行の字下げを付け、周りから浮かないようにする
+   */
+  const handleFormatSelection = () => {
+    const ed = editorRef.current;
+    const picked = ed?.getSelectedText();
+    if (!ed || !picked) return;
+    setFormatError(null);
+    const { from } = ed.getRange();
+    const text = ed.getText();
+    const linePrefix = text.slice(text.lastIndexOf("\n", from - 1) + 1, from);
+    try {
+      const out = formatSqlPart(picked, linePrefix, dbType, appSettings.sqlFormat);
+      if (out !== null && out !== picked) ed.replaceSelection(out);
+    } catch (e) {
+      setFormatError(formatErrorMessage(e));
+    }
+  };
+
+  /**
    * EXPLAIN / EXPLAIN ANALYZE を実行する。
    *
    * 範囲は実行ボタンと同じにする (選択があれば選択部分、
@@ -1082,6 +1104,17 @@ export function QueryPanel({
           >
             SQLを整形
             <span className="context-key">{`${MOD}${SHIFT}F`}</span>
+          </button>
+          {/* 手で整えたSQLの、直した所だけを整えたいとき用 */}
+          <button
+            className="context-item"
+            disabled={!hasSelection}
+            onClick={() => {
+              setCtxMenu(null);
+              handleFormatSelection();
+            }}
+          >
+            選択範囲を整形
           </button>
           <div className="context-sep" aria-hidden />
           {/*

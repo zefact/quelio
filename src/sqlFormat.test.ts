@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatSql } from "./sqlFormat";
+import { formatSql, formatSqlPart } from "./sqlFormat";
 import { defaultSqlFormat } from "./types";
 import type { SqlFormatSettings } from "./types";
 
@@ -213,5 +213,38 @@ describe("コメントを含むSQLの整形", () => {
       opts({ onClause: "newline" })
     );
     expect(out).toContain(["  ) tod", "  ON", "    tod.x = a.x"].join("\n"));
+  });
+});
+
+describe("選んだ部分だけの整形", () => {
+  const o = opts({ commaStyle: "trailing", keywordCase: "upper", indent: "2" });
+
+  it("条件の並びだけを選んでも整形できる", () => {
+    expect(formatSqlPart("a.id=b.id and b.flag=1", "WHERE ", "mysql", o)).toBe(
+      "a.id = b.id\nAND b.flag = 1"
+    );
+  });
+
+  it("2行目以降に、選択が始まる行の字下げを付ける", () => {
+    const out = formatSqlPart("where a=1 and b=2", "    ", "mysql", o);
+    expect(out).toBe(["WHERE", "      a = 1", "      AND b = 2"].join("\n"));
+  });
+
+  it("行をまるごと選んだときは、前後の空白と改行をそのまま残す", () => {
+    const out = formatSqlPart("    where a=1\n", "", "mysql", o);
+    expect(out).toBe(["    WHERE", "      a = 1", ""].join("\n"));
+  });
+
+  it("前の行の終わりから選んだときは、選択の最後の行の字下げを使う", () => {
+    const out = formatSqlPart("\n\twhere a=1", "select *", "mysql", o);
+    expect(out).toBe(["", "\tWHERE", "\t  a = 1"].join("\n"));
+  });
+
+  it("空白しか選んでいなければ何もしない", () => {
+    expect(formatSqlPart("  \n ", "", "mysql", o)).toBeNull();
+  });
+
+  it("整形できない選び方は例外にする", () => {
+    expect(() => formatSqlPart("where s = 'abc", "", "mysql", o)).toThrow();
   });
 });
