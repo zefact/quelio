@@ -151,6 +151,8 @@ function TransferJobPanel({ job, kind }: { job: JobView; kind: "export" | "impor
   const pct = ratio !== null ? Math.min(100, Math.floor(ratio * 1000) / 10) : null;
   const elapsed = ((job.endedAt ?? now) - job.startedAt) / 1000;
   const verb = kind === "export" ? "書き出し" : "実行";
+  // 「実行」は「しています」が付くので、実行中の見出しは丸ごと書く
+  const runningTitle = kind === "export" ? "書き出しています" : "実行しています";
   // ファイル名だけを大きく見せる (場所はボタンで開ける)
   const fileName = job.outPath ? job.outPath.split(/[\\/]/).pop() : null;
   return (
@@ -159,7 +161,7 @@ function TransferJobPanel({ job, kind }: { job: JobView; kind: "export" | "impor
         <div className="job-panel">
           <div className="job-panel-head">
             <span className="job-spinner" aria-hidden />
-            <span className="job-panel-title">{verb}ています</span>
+            <span className="job-panel-title">{runningTitle}</span>
             <span className="toolbar-spacer" />
             <span className="job-big-pct mono">
               {pct !== null ? (

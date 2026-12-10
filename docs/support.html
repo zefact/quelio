@@ -92,6 +92,7 @@
     tbody tr:last-child td { border-bottom: none; }
     tbody tr:hover td { background: #fbfbfd; }
     td.c, th.c { text-align: center; white-space: nowrap; }
+    .rules td:first-child { white-space: nowrap; }
     .grp td {
       background: var(--bg-soft); font-weight: 700; font-size: 12.5px; color: var(--ink-2);
       letter-spacing: 0.02em;
@@ -205,8 +206,8 @@
         Quelio が未実装のものの2種類があります。理由も併記しています。
       </p>
       <div class="meta-row">
-        <span class="chip">対象バージョン: Quelio v1.0.8</span>
-        <span class="chip">最終更新: 2026-11-20</span>
+        <span class="chip">対象バージョン: Quelio v1.0.9</span>
+        <span class="chip">最終更新: 2026-12-10</span>
       </div>
     </div>
   </header>
@@ -337,7 +338,7 @@
               <td class="c"><span class="mark n">—</span></td>
             </tr>
             <tr>
-              <td>日本語の論理名（コメントの分割表示）</td>
+              <td>日本語の論理名（コメントの分割表示）<span class="note">書き方は <a href="#comment-names" style="color: var(--indigo);">04</a> を参照</span></td>
               <td class="c"><span class="mark y">✓</span></td>
               <td class="c"><span class="mark y">✓</span></td>
               <td class="c"><span class="mark n">—</span><span class="note">コメントの仕組みが無い</span></td>
@@ -744,9 +745,71 @@
     </div>
   </section>
 
+  <section id="comment-names">
+    <div class="container">
+      <h2><span class="num">04</span>日本語名（論理名）と補足の書き方</h2>
+      <p class="sec-lead">
+        テーブル・カラムの日本語名は、DBのコメントから取り出します。コメントを「<b>論理名（補足）</b>」の形で書いておくと、日本語名と補足を分けて表示します。
+        MySQL（<span class="mono">COMMENT</span>）と PostgreSQL（<span class="mono">COMMENT ON</span>）が対象です（SQLite・Valkey にはコメントの仕組みがありません）。
+      </p>
+      <h3>書き方の例（区切り文字が「（」のとき）</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>コメント</th><th>日本語名</th><th>補足</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>会社CD（YYMMXX）</td><td>会社CD</td><td>YYMMXX</td></tr>
+            <tr><td>表示順</td><td>表示順</td><td>（なし）</td></tr>
+            <tr><td>会社CD（YYMMXX（例））</td><td>会社CD</td><td>YYMMXX（例）<span class="note">補足の中の括弧はそのまま残ります。</span></td></tr>
+            <tr><td>金額（税込）（端数切捨て）</td><td>金額</td><td>税込）（端数切捨て<span class="note">日本語名の中に区切り文字を入れると、そこで切れます。</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>決まり</h3>
+      <div class="table-wrap">
+        <table class="rules">
+          <thead>
+            <tr><th>項目</th><th>内容</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>区切り文字</td>
+              <td>初期値は全角の「（」です。設定 &gt; 一般 の「日本語名と補足の区切り文字」で変えられます（4文字まで）。<span class="note">空欄にすると分けずに、コメント全体を日本語名にします。</span></td>
+            </tr>
+            <tr>
+              <td>分け方</td>
+              <td>最初に出てくる区切り文字で2つに分け、前を日本語名、後ろを補足にします。前後の空白は取り除きます。<span class="note">区切り文字が無いコメントは、全体が日本語名になります。</span></td>
+            </tr>
+            <tr>
+              <td>閉じ括弧</td>
+              <td>区切り文字が開き括弧のときは、コメントの最後にある対の閉じ括弧を1つ取り除きます。<span class="note">対象の括弧: <span class="mono">（）　()　【】　[]　「」　{}　&lt;&gt;</span>。閉じ括弧の後ろに文字や空白があると、閉じ括弧が補足に残ります。</span></td>
+            </tr>
+            <tr>
+              <td>テーブル</td>
+              <td>テーブルコメントも同じ決まりで分けます。</td>
+            </tr>
+            <tr>
+              <td>使われる場所</td>
+              <td>
+                構造ビュー（設定 &gt; 一般 の「コメントの表示方法」を「日本語名と補足」にすると、日本語名・補足の2列に分かれ、テーブル名の横に日本語名が出ます）、
+                SQL結果・データタブの見出し（英語名 / 日本語名 / 両方）と見出しのヒント、ER図、入力補完、テーブル定義書（Excel・CSV）、AI連携。
+                <span class="note">SQL結果はどのテーブルの列か分からないため、DB全体から同じ名前のカラムを探し、最初に見つかった日本語名を使います。</span>
+              </td>
+            </tr>
+            <tr>
+              <td>画面での編集</td>
+              <td>構造ビューの編集では日本語名と補足を別の欄に入れ、「日本語名（補足）」に組み立てて保存します。<span class="note">補足が空なら日本語名だけを保存します。</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <section id="common">
     <div class="container">
-      <h2><span class="num">04</span>すべての接続に共通する制限</h2>
+      <h2><span class="num">05</span>すべての接続に共通する制限</h2>
       <div class="table-wrap">
         <table>
           <thead>
