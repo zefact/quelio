@@ -194,6 +194,15 @@ pub struct ProxyConfig {
     /// SSM: 使うAWSプロファイル (空ならCLIの既定)
     #[serde(default)]
     pub profile: String,
+    /// SSM: 繋ぐ前に MFA コードを聞く (MFA を通さないと拒否されるユーザー向け)。
+    ///
+    /// 切っていても、MFA のポリシーで拒否されたと分かればコードを聞く
+    #[serde(default)]
+    pub mfa: bool,
+    /// SSM: MFA デバイスの ARN。空ならプロファイルの mfa_serial、
+    /// それも無ければ自分の MFA デバイスの一覧から探す
+    #[serde(default)]
+    pub mfa_serial: String,
     /// Cloud SQL: インスタンス接続名 (プロジェクト:リージョン:インスタンス)
     #[serde(default)]
     pub instance: String,

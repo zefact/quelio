@@ -2588,3 +2588,27 @@ html[data-theme="light"] .brand-name {
   font-size: var(--fs-sm);
   color: var(--success);
 }
+
+/* ---------- AWS の MFA コードの入力 ---------- */
+
+/* 6桁を読み取りやすく、間を空けて大きめに出す */
+.aws-mfa-code {
+  font-size: var(--fs-lg);
+  letter-spacing: 0.3em;
+}
+
+/* なぜコードを聞いているか (拒否されたときの AWS CLI の出力など) */
+.aws-mfa-detail {
+  margin: 0;
+  max-height: 140px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: rgba(var(--ink), 0.04);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

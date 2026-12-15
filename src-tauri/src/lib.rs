@@ -1,5 +1,6 @@
 mod app_settings;
 mod apperr;
+mod aws_mfa;
 mod backup;
 mod catalog;
 mod commands;
@@ -291,6 +292,7 @@ pub fn run() {
             commands::mcp_approval_respond,
             commands::mcp_exe_path,
             commands::trust_ssh_host,
+            commands::aws_mfa_login,
             commands::reveal_saved_secret,
             commands::save_connection,
             commands::delete_connection,

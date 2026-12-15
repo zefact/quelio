@@ -78,7 +78,8 @@ const FIXED_DIRS: &[&str] = &[
 /// Windows: `Program Files` の下の、バージョンごとに分かれたフォルダの bin。
 ///
 /// 例) `C:\Program Files\PostgreSQL\16\bin`,
-///     `C:\Program Files\MySQL\MySQL Server 8.0\bin`
+///     `C:\Program Files\MySQL\MySQL Server 8.0\bin`,
+///     `C:\Program Files\Amazon\AWSCLIV2`
 ///
 /// 環境変数が無いOS (macOS / Linux) では空になるので、
 /// プラットフォームで分けずに同じコードのままにしている
@@ -97,6 +98,8 @@ fn program_files_dirs() -> Vec<PathBuf> {
             }
         }
         out.push(root.join("MariaDB").join("bin"));
+        // AWS CLI v2 の既定のインストール先 (SSM 用)
+        out.push(root.join("Amazon").join("AWSCLIV2"));
     }
     out
 }

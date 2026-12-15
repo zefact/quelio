@@ -200,6 +200,13 @@ export interface ProxyConfig {
   region: string;
   /** SSM: 使うAWSプロファイル (空ならCLIの既定) */
   profile: string;
+  /**
+   * SSM: 繋ぐ前に MFA コードを聞く。
+   * 切っていても、MFA のポリシーで拒否されたと分かればコードを聞く
+   */
+  mfa: boolean;
+  /** SSM: MFA デバイスの ARN (空ならプロファイルの mfa_serial か、自分のデバイスの一覧から探す) */
+  mfaSerial: string;
   /** Cloud SQL: インスタンス接続名 (プロジェクト:リージョン:インスタンス) */
   instance: string;
   /** Cloud SQL: サービスアカウントキー (JSON) のパス */
@@ -217,6 +224,8 @@ export function emptyProxy(): ProxyConfig {
     target: "",
     region: "",
     profile: "",
+    mfa: false,
+    mfaSerial: "",
     instance: "",
     credentialsPath: "",
     autoIam: false,

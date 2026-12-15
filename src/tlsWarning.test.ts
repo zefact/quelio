@@ -76,6 +76,8 @@ describe("tlsWarning", () => {
             target: "i-123",
             region: "",
             profile: "",
+            mfa: false,
+            mfaSerial: "",
             instance: "",
             credentialsPath: "",
             autoIam: false,

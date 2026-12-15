@@ -101,6 +101,8 @@ import { emitAppEvent, SAVE_SQL_EVENT } from "./appEvents";
 import { tabsReducer } from "./tabsReducer";
 import { TabActionsProvider, useStableActions } from "./components/tabActions";
 import { parseHostAsk, stripHostMark, type SshHostAsk } from "./sshTrust";
+import { askAwsMfa, parseMfaAsk, stripMfaMark } from "./awsMfa";
+import { AwsMfaDialog } from "./components/AwsMfaDialog";
 import {
   loadWorkspace,
   MAX_SHEETS,
@@ -982,9 +984,19 @@ function App() {
         updateTab(key, { busy: null, testResult: null });
         return;
       }
+      // AWS の MFA コードが要るときは、聞いてからやり直す
+      const mfa = parseMfaAsk(result.message);
+      if (mfa) {
+        askAwsMfa({ ...mfa, retry: () => handleTest(key) });
+        updateTab(key, { busy: null, testResult: null });
+        return;
+      }
       updateTab(key, { testResult: result, busy: null });
     } catch (e) {
-      updateTab(key, { error: stripHostMark(String(e)), busy: null });
+      updateTab(key, {
+        error: stripMfaMark(stripHostMark(String(e))),
+        busy: null,
+      });
     }
   };
 
@@ -1054,6 +1066,13 @@ function App() {
       const ask = parseHostAsk(String(e));
       if (ask) {
         setSshTrust({ ...ask, key, profile, then: "connect" });
+        updateTab(key, { busy: null, error: null });
+        return;
+      }
+      // AWS の MFA コードが要るときは、聞いてからやり直す
+      const mfa = parseMfaAsk(String(e));
+      if (mfa) {
+        askAwsMfa({ ...mfa, retry: () => handleConnect(key, profile) });
         updateTab(key, { busy: null, error: null });
         return;
       }
@@ -2223,6 +2242,9 @@ function App() {
         * 鍵が変わったときは、中間者の可能性もあるので赤い確認にし、
         * 記録済みと今回の値を並べて見せる
         */}
+      {/* AWS の MFA コードの入力 (SSM で繋ぐとき。接続・テスト・繋ぎ直しから出る) */}
+      <AwsMfaDialog />
+
       {sshTrust && (
         <ConfirmDialog
           title={

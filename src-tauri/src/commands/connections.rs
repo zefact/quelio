@@ -17,6 +17,15 @@ pub fn trust_ssh_host(
     crate::known_hosts::trust(&host, port, &fingerprint, replacing.as_deref())
 }
 
+/// AWS の MFA コードで一時的な認証情報を取る (MFA コードの入力ダイアログから呼ぶ)。
+///
+/// `profile` は、接続のエラーのしるしの行に入っていた AWS プロファイルの名前。
+/// 取れたら、同じプロファイルの SSM 接続は期限までそれを使う
+#[tauri::command]
+pub async fn aws_mfa_login(profile: String, code: String) -> Result<(), String> {
+    crate::aws_mfa::login(&profile, &code).await
+}
+
 /// 保存済みの接続先一式(フォルダ+接続)を返す
 #[tauri::command]
 pub fn list_connections(app: AppHandle) -> Result<ConnectionStore, String> {

@@ -128,6 +128,16 @@ export function trustSshHost(
 }
 
 /**
+ * AWS の MFA コードで一時的な認証情報を取る (MFA コードの入力ダイアログから呼ぶ)。
+ *
+ * `profile` は、接続のエラーに入っていた AWS プロファイルの名前。
+ * 取れたら、同じプロファイルの SSM 接続は期限 (既定で12時間) までそれを使う
+ */
+export function awsMfaLogin(profile: string, code: string): Promise<void> {
+  return call("aws_mfa_login", { profile, code });
+}
+
+/**
  * 保存済みのパスワード (または SSH のパスフレーズ) を1つだけ取り出す。
  *
  * 一覧では伏せたまま受け取っているので、画面で「表示」を押して確認したときだけ呼ぶ

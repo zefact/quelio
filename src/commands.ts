@@ -108,6 +108,7 @@ export interface CommandResults {
   apply_foreign_key_ddl: string[];
   apply_index_ddl: string[];
   apply_row_change: string;
+  aws_mfa_login: void;
   cancel_csv_export: void;
   cancel_job: void;
   cancel_query: void;
@@ -319,6 +320,7 @@ export const COMMAND_NAMES = [
   "apply_foreign_key_ddl",
   "apply_index_ddl",
   "apply_row_change",
+  "aws_mfa_login",
   "cancel_csv_export",
   "cancel_job",
   "cancel_query",

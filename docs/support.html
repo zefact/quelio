@@ -206,7 +206,7 @@
         Quelio が未実装のものの2種類があります。理由も併記しています。
       </p>
       <div class="meta-row">
-        <span class="chip">対象バージョン: Quelio v1.0.9</span>
+        <span class="chip">対象バージョン: Quelio v1.0.10</span>
         <span class="chip">最終更新: 2026-12-10</span>
       </div>
     </div>
@@ -301,7 +301,7 @@
               <td class="c"><span class="mark y">✓</span></td>
             </tr>
             <tr>
-              <td>SSM / Cloud SQL Auth Proxy 経由<span class="note">外部CLIが必要（AWS CLI + Session Manager プラグイン / cloud-sql-proxy）</span></td>
+              <td>SSM / Cloud SQL Auth Proxy 経由<span class="note">外部CLIが必要（AWS CLI v2 + Session Manager プラグイン / cloud-sql-proxy）。SSMはMFAが必要なユーザーにも対応</span></td>
               <td class="c"><span class="mark y">✓</span></td>
               <td class="c"><span class="mark y">✓</span></td>
               <td class="c"><span class="mark n">—</span><span class="note">ローカルファイル</span></td>
@@ -835,6 +835,14 @@
             <tr>
               <td>TLSの検証</td>
               <td>MySQL / PostgreSQL は接続ごとにTLSの使い方を選べます（既定 / 使わない / 必須 / CA検証 / CA+ホスト名検証）。CA証明書とクライアント証明書のファイルも指定できます。証明書を検証しない設定のときは、接続設定と画面下の帯に「TLS未検証」の注意が出ます。<span class="note">SSH踏み台を経由する場合は接続先が 127.0.0.1 になるため、ホスト名の検証はできません（CA証明書の検証までを行います）。手元のDBとSSH / SSM経由の接続には注意を出しません。</span></td>
+            </tr>
+            <tr>
+              <td>AWS SSM 経由の接続に要るもの</td>
+              <td><b>AWS CLI v2</b> と <b>Session Manager プラグイン</b>を、接続する端末に入れてください。<span class="note">macOS: <span class="mono">brew install awscli</span> と <span class="mono">brew install --cask session-manager-plugin</span>／Windows: AWS のサイトから <span class="mono">AWSCLIV2.msi</span> と <span class="mono">SessionManagerPluginSetup.exe</span> を入れます。aws コマンドは PATH と標準のインストール先から自動で探すので、場所の指定は要りません。認証は AWS CLI の設定（<span class="mono">~/.aws</span> のプロファイル）を使います。</span></td>
+            </tr>
+            <tr>
+              <td>AWS SSM の MFA</td>
+              <td>MFA が必要なポリシーで拒否されたときは、MFA コードを入れる画面を出し、認証できたら接続し直します。一度認証すると、期限（通常12時間）までは聞き直しません。<span class="note">接続設定の「MFA」を入れておくと、繋ぐ前に必ずコードを聞きます。MFA デバイスは、接続設定 → プロファイルの <span class="mono">mfa_serial</span> → IAM に登録された仮想MFAデバイス、の順で決めます（セキュリティキーは使えません）。認証情報はメモリにだけ持ち、ファイルには書きません。</span></td>
             </tr>
             <tr>
               <td>日時のタイムゾーン</td>

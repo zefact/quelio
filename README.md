@@ -15,6 +15,10 @@ macOS (Apple Silicon) / Windows で動作します。UIは日本語専用です�
 - MySQL / PostgreSQL / SQLite / Valkey への接続 (SSH踏み台トンネル対応・鍵認証)
   - MySQLの接続はMariaDB、Valkeyの接続はRedisでもそのまま使えます
   - SSHの代わりに AWS Systems Manager (SSM) のポート転送 / Cloud SQL Auth Proxy も使えます
+  - SSM は MFA が必要なユーザーにも対応しています (接続のときに MFA コードを聞きます)
+  - SSM には AWS CLI v2 と Session Manager プラグインが要ります
+    - macOS: `brew install awscli` / `brew install --cask session-manager-plugin`
+    - Windows: AWS のサイトから `AWSCLIV2.msi` と `SessionManagerPluginSetup.exe` を入れる
 - 接続先のプロファイル管理 (フォルダ分け・並び替え・アイコン色)
 - タブ式セッション、テーブル構造表示 (カラム / インデックス / テーブル情報)
   - テーブル一覧の右クリックから、名前やSQLのコピー・SELECT / INSERT のひな形・正確な件数・ダンプ・CSV取り込みなどを呼び出せます (種類ごとに区切って並べています)

@@ -14,6 +14,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, Command};
 
+use crate::aws_mfa;
 use crate::models::ProxyConfig;
 use crate::ssh_tunnel::SshTunnel;
 use crate::tools;
@@ -211,26 +212,54 @@ async fn pick_port() -> Result<u16, String> {
     Ok(port)
 }
 
-/// 使う実行ファイルを決める (設定が空なら PATH と決まった場所から探す)
+/// AWS SSM に要るもの (見つからないときの案内)
+pub const SSM_INSTALL_HINT: &str = concat!(
+    "AWS CLI v2 と Session Manager プラグインが要ります\n",
+    "macOS: brew install awscli && brew install --cask session-manager-plugin\n",
+    "Windows: AWS CLI v2 (AWSCLIV2.msi) と Session Manager プラグイン ",
+    "(SessionManagerPluginSetup.exe) を AWS のサイトから入れてください"
+);
+
+/// 使う実行ファイルを決める。
+///
+/// aws は PATH と決まった場所から探す (場所の指定は受けない)。
+/// cloud-sql-proxy は設定にパスがあればそれを使う
 fn resolve_program(cfg: &ProxyConfig, kind: ProxyKind) -> Result<PathBuf, String> {
-    let (path, _) = tools::find_tool(&cfg.command_path, kind.program());
-    path.ok_or_else(|| {
-        let hint = match kind {
-            ProxyKind::Ssm => concat!(
-                "AWS CLI と Session Manager プラグインが要ります\n",
-                "macOS: brew install awscli && brew install --cask session-manager-plugin"
-            ),
-            ProxyKind::CloudSql => concat!(
-                "Cloud SQL Auth Proxy が要ります\n",
-                "macOS: brew install cloud-sql-proxy"
-            ),
-        };
-        format!(
+    let configured = match kind {
+        ProxyKind::Ssm => "",
+        ProxyKind::CloudSql => cfg.command_path.as_str(),
+    };
+    let (path, _) = tools::find_tool(configured, kind.program());
+    path.ok_or_else(|| match kind {
+        ProxyKind::Ssm => format!("aws が見つかりません。インストールしてください\n{SSM_INSTALL_HINT}"),
+        ProxyKind::CloudSql => format!(
             "{} が見つかりません。接続設定でパスを指定するか、インストールしてください\n{}",
             kind.program(),
-            hint
-        )
+            concat!(
+                "Cloud SQL Auth Proxy が要ります\n",
+                "macOS: brew install cloud-sql-proxy"
+            )
+        ),
     })
+}
+
+/// MFA を通した一時的な認証情報で起動するときの設定。
+///
+/// `--profile` は外す。付けたままだと、CLI はプロファイルの固定のキーの方を使う
+/// (コマンドの引数は環境変数より強い)。
+/// 外すとプロファイルのリージョンも効かなくなるので、
+/// 接続設定にリージョンが無ければ、プロファイルのもの (`profile_region`) を渡す
+fn with_temp_creds(cfg: &ProxyConfig, profile_region: &str) -> ProxyConfig {
+    let region = if cfg.region.trim().is_empty() {
+        profile_region.to_string()
+    } else {
+        cfg.region.clone()
+    };
+    ProxyConfig {
+        profile: String::new(),
+        region,
+        ..cfg.clone()
+    }
 }
 
 /// CLIを起動し、転送が始まるまで待つ
@@ -241,10 +270,34 @@ pub async fn start(
 ) -> Result<ProxyProcess, String> {
     let kind = ProxyKind::parse(&cfg.kind)?;
     let program = resolve_program(cfg, kind)?;
+
+    /*
+     * SSM で MFA を通した一時的な認証情報があれば、それで起動する。
+     * 「MFA を使う」なのにまだ無ければ、起動せずにコードを聞く
+     */
+    let creds = match kind {
+        ProxyKind::Ssm => aws_mfa::cached(cfg),
+        ProxyKind::CloudSql => None,
+    };
+    if kind == ProxyKind::Ssm && cfg.mfa && creds.is_none() {
+        return Err(aws_mfa::require(cfg, None));
+    }
+    let run_cfg = match &creds {
+        Some(c) => with_temp_creds(cfg, &c.region),
+        None => cfg.clone(),
+    };
+
     let local_port = pick_port().await?;
-    let args = build_args(cfg, target_host, target_port, local_port)?;
+    let args = build_args(&run_cfg, target_host, target_port, local_port)?;
 
     let mut cmd = Command::new(&program);
+    if let Some(c) = &creds {
+        cmd.env("AWS_ACCESS_KEY_ID", c.access_key_id.as_str())
+            .env("AWS_SECRET_ACCESS_KEY", c.secret_access_key.as_str())
+            .env("AWS_SESSION_TOKEN", c.session_token.as_str())
+            .env_remove("AWS_PROFILE")
+            .env_remove("AWS_DEFAULT_PROFILE");
+    }
     cmd.args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -269,7 +322,15 @@ pub async fn start(
         label: kind.label(),
         output,
     };
-    wait_ready(proc).await
+    wait_ready(proc).await.map_err(|e| {
+        // MFA を通していないので拒否された: コードを聞いてやり直す
+        // (一時的な認証情報で拒否されたときは、MFA では解決しないのでそのまま返す)
+        if kind == ProxyKind::Ssm && creds.is_none() && aws_mfa::looks_like_mfa_denied(&e) {
+            aws_mfa::require(cfg, Some(&e))
+        } else {
+            e
+        }
+    })
 }
 
 /// CLIの出力を読み続けて、直近の数十行だけ覚えておく
@@ -360,6 +421,8 @@ mod tests {
             target: "i-0123456789abcdef0".into(),
             region: String::new(),
             profile: String::new(),
+            mfa: false,
+            mfa_serial: String::new(),
             instance: String::new(),
             credentials_path: String::new(),
             auto_iam: false,
@@ -416,6 +479,25 @@ mod tests {
         assert_eq!(args[i + 1], "ap-northeast-1");
         let i = args.iter().position(|a| a == "--profile").unwrap();
         assert_eq!(args[i + 1], "prod");
+    }
+
+    #[test]
+    fn 一時的な認証情報で起動するときはプロファイルを外し_リージョンを補う() {
+        let mut cfg = ssm();
+        cfg.profile = "pretz-pr".into();
+        let run = with_temp_creds(&cfg, "ap-northeast-1");
+        let args = build_args(&run, "db.internal", 3306, 15000).unwrap();
+        assert!(!args.contains(&"--profile".to_string()));
+        let i = args.iter().position(|a| a == "--region").unwrap();
+        assert_eq!(args[i + 1], "ap-northeast-1");
+        // 接続設定のリージョンがあれば、そちらを使う
+        cfg.region = "us-east-1".into();
+        let run = with_temp_creds(&cfg, "ap-northeast-1");
+        assert_eq!(run.region, "us-east-1");
+        // プロファイルにもリージョンが無ければ付けない (CLIの既定に任せる)
+        cfg.region = String::new();
+        let args = build_args(&with_temp_creds(&cfg, ""), "db", 3306, 15000).unwrap();
+        assert!(!args.contains(&"--region".to_string()));
     }
 
     #[test]
