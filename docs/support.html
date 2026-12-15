@@ -99,6 +99,11 @@
     }
     .note { font-size: 12px; color: var(--ink-3); display: block; margin-top: 2px; line-height: 1.6; }
 
+    /* 機能対応表: DB列の注記は折り返し、機能の列に幅を回す */
+    .matrix-table { table-layout: fixed; min-width: 760px; }
+    .matrix-table th:first-child { width: 36%; }
+    .matrix-table td.c .note { white-space: normal; overflow-wrap: anywhere; }
+
     .mark { font-weight: 800; font-size: 14px; }
     .mark.y { color: var(--ok); }
     .mark.p { color: var(--partial); }
@@ -281,7 +286,7 @@
         <span><b class="mark n">—</b>非対応</span>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="matrix-table">
           <thead>
             <tr>
               <th>機能</th>
