@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -73,6 +74,8 @@ const FIXED_DIRS: &[&str] = &[
     "/usr/local/pgsql/bin",
     "/opt/mysql/bin",
     "/snap/bin",
+    // Session Manager プラグインの公式インストーラーの置き場所 (macOS / Linux)
+    "/usr/local/sessionmanagerplugin/bin",
 ];
 
 /// Windows: `Program Files` の下の、バージョンごとに分かれたフォルダの bin。
@@ -98,8 +101,10 @@ fn program_files_dirs() -> Vec<PathBuf> {
             }
         }
         out.push(root.join("MariaDB").join("bin"));
-        // AWS CLI v2 の既定のインストール先 (SSM 用)
-        out.push(root.join("Amazon").join("AWSCLIV2"));
+        // AWS CLI v2 と Session Manager プラグインの既定のインストール先 (SSM 用)
+        let amazon = root.join("Amazon");
+        out.push(amazon.join("AWSCLIV2"));
+        out.push(amazon.join("SessionManagerPlugin").join("bin"));
     }
     out
 }
@@ -115,6 +120,27 @@ fn search_dirs() -> Vec<PathBuf> {
     dirs.extend(FIXED_DIRS.iter().map(PathBuf::from));
     dirs.extend(program_files_dirs());
     dirs
+}
+
+/// 子プロセスに渡す PATH (自動検出で探す場所をすべて足したもの)。
+///
+/// Dock や Finder から起動したアプリの PATH は `/usr/bin:/bin:…` だけになる。
+/// aws は自分で `session-manager-plugin` を PATH から探して起動するので、
+/// aws の場所をこちらで見つけるだけでは足りず、探す場所も渡す必要がある
+pub fn child_path() -> Option<OsString> {
+    join_dirs(search_dirs())
+}
+
+/// フォルダを重複なく並べて PATH の形にする (先にあるものを優先)
+fn join_dirs(dirs: Vec<PathBuf>) -> Option<OsString> {
+    let mut seen = HashSet::new();
+    let dirs: Vec<PathBuf> = dirs
+        .into_iter()
+        // 区切り文字を含むフォルダは PATH に書けない (1つあると全体が失敗する)
+        .filter(|d| std::env::join_paths([d]).is_ok())
+        .filter(|d| seen.insert(d.clone()))
+        .collect();
+    std::env::join_paths(dirs).ok()
 }
 
 /// 設定パス優先でツールの実体を探す。
@@ -874,6 +900,27 @@ mod tests {
 
     use super::*;
     use crate::db::{SslMode, TlsConfig};
+
+    #[test]
+    fn 子プロセスのpathは元の順を優先し_重複を除く() {
+        let dirs = ["/usr/bin", "/bin", "/opt/homebrew/bin", "/usr/bin"];
+        let joined = join_dirs(dirs.iter().map(PathBuf::from).collect()).unwrap();
+        let got: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        assert_eq!(
+            got,
+            ["/usr/bin", "/bin", "/opt/homebrew/bin"].map(PathBuf::from)
+        );
+    }
+
+    #[test]
+    fn 子プロセスのpathには決まった場所も入る() {
+        // aws が session-manager-plugin を見つけられるようにするため
+        let joined = child_path().unwrap();
+        let got: Vec<PathBuf> = std::env::split_paths(&joined).collect();
+        for d in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            assert!(got.contains(&PathBuf::from(d)), "{d} が無い: {got:?}");
+        }
+    }
 
     fn tls(mode: SslMode) -> TlsConfig {
         TlsConfig {

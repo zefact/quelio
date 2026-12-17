@@ -238,7 +238,12 @@ fn push_profile_region(args: &mut Vec<String>, cfg: &ProxyConfig) {
 
 /// CLI を1回動かして標準出力を返す (失敗したら標準エラーを返す)
 async fn run(program: &std::path::Path, args: &[String]) -> Result<String, String> {
-    let child = Command::new(program)
+    let mut cmd = Command::new(program);
+    // プロファイルの credential_process などが使うコマンドも見つかるようにする
+    if let Some(path) = tools::child_path() {
+        cmd.env("PATH", path);
+    }
+    let child = cmd
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

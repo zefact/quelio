@@ -212,6 +212,9 @@ async fn pick_port() -> Result<u16, String> {
     Ok(port)
 }
 
+/// aws が転送のために起動するプラグイン
+const SSM_PLUGIN: &str = "session-manager-plugin";
+
 /// AWS SSM に要るもの (見つからないときの案内)
 pub const SSM_INSTALL_HINT: &str = concat!(
     "AWS CLI v2 と Session Manager プラグインが要ります\n",
@@ -230,7 +233,7 @@ fn resolve_program(cfg: &ProxyConfig, kind: ProxyKind) -> Result<PathBuf, String
         ProxyKind::CloudSql => cfg.command_path.as_str(),
     };
     let (path, _) = tools::find_tool(configured, kind.program());
-    path.ok_or_else(|| match kind {
+    let path = path.ok_or_else(|| match kind {
         ProxyKind::Ssm => format!("aws が見つかりません。インストールしてください\n{SSM_INSTALL_HINT}"),
         ProxyKind::CloudSql => format!(
             "{} が見つかりません。接続設定でパスを指定するか、インストールしてください\n{}",
@@ -240,7 +243,15 @@ fn resolve_program(cfg: &ProxyConfig, kind: ProxyKind) -> Result<PathBuf, String
                 "macOS: brew install cloud-sql-proxy"
             )
         ),
-    })
+    })?;
+    // プラグインが無いまま aws を起動すると、セッションを始めてから失敗し、
+    // 後始末 (TerminateSession) の権限エラーに隠れて理由が分からなくなる
+    if kind == ProxyKind::Ssm && tools::find_tool("", SSM_PLUGIN).0.is_none() {
+        return Err(format!(
+            "Session Manager プラグインが見つかりません。インストールしてください\n{SSM_INSTALL_HINT}"
+        ));
+    }
+    Ok(path)
 }
 
 /// MFA を通した一時的な認証情報で起動するときの設定。
@@ -291,6 +302,12 @@ pub async fn start(
     let args = build_args(&run_cfg, target_host, target_port, local_port)?;
 
     let mut cmd = Command::new(&program);
+    // aws がプラグインを見つけられるように、こちらで探す場所も渡す
+    if kind == ProxyKind::Ssm {
+        if let Some(path) = tools::child_path() {
+            cmd.env("PATH", path);
+        }
+    }
     if let Some(c) = &creds {
         cmd.env("AWS_ACCESS_KEY_ID", c.access_key_id.as_str())
             .env("AWS_SECRET_ACCESS_KEY", c.secret_access_key.as_str())
