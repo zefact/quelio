@@ -25,6 +25,18 @@
   padding: 14px 18px 8px;
 }
 
+/* 接続先の新規作成。見出しに収まる大きさの主ボタン
+   (.btn-primary の大きさより後に効くよう、見出しの中に絞って書く) */
+.picker-side-head .picker-new-btn {
+  gap: 4px;
+  margin-left: 6px;
+  height: 24px;
+  padding: 0 10px 0 8px;
+  font-size: var(--fs-xs);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 8px rgba(99, 102, 241, 0.3);
+}
+
 .picker-side-title {
   font-size: var(--fs-xs);
   font-weight: 700;
@@ -216,6 +228,9 @@
 .folder-children {
   position: relative;
   padding-left: 26px !important;
+  /* 右の余白は一番外の一覧だけに付ける。
+     入れ子ごとに付くと、中のフォルダの件数が外のフォルダより左へずれる */
+  padding-right: 0;
   margin-left: 12px;
   border-left: 1px solid var(--border);
 }
@@ -408,10 +423,11 @@
   background: rgba(248, 113, 113, 0.15);
 }
 
-/* 色見本は7個ずつの格子に並べる (1行に並べるとメニューが横に伸びるため) */
+/* 色見本は6個ずつの格子に並べる (1行に並べるとメニューが横に伸びるため)。
+   明るい色 (上2段) と濃い色 (下2段) が、同じ色相で縦にそろう */
 .color-row {
   display: grid;
-  grid-template-columns: repeat(7, 18px);
+  grid-template-columns: repeat(6, 18px);
   justify-content: start;
   align-items: center;
   gap: var(--space-2);
@@ -434,12 +450,11 @@
   transform: scale(1.25);
 }
 
-.color-swatch.reset {
-  background: transparent;
-  color: var(--text-dim);
-  font-size: var(--fs-xs);
-  line-height: 1;
-  border-style: dashed;
+/* 今選んでいる色 */
+.color-swatch.checked {
+  box-shadow:
+    0 0 0 2px var(--menu-bg),
+    0 0 0 3.5px var(--text);
 }
 
 .picker-main {

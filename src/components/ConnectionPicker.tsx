@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { badgeStyle, dbBadgeLabel, PRESET_COLORS, profileColor } from "../colors";
+import {
+  badgeStyle,
+  COLOR_NAMES,
+  CONNECTION_COLORS,
+  dbBadgeLabel,
+  profileColor,
+} from "../colors";
 import { usePopupPosition } from "../hooks/usePopupPosition";
 import { useResizableWidth } from "../hooks/useResizableWidth";
 import type {
@@ -96,22 +102,6 @@ function FolderIcon({ open }: { open: boolean }) {
     </svg>
   );
 }
-
-/** 色見本の名前 (色コードだけでは何色か読み上げられないため) */
-const COLOR_NAMES: Record<string, string> = {
-  "#f87171": "赤",
-  "#fb923c": "オレンジ",
-  "#fbbf24": "黄",
-  "#a3e635": "黄緑",
-  "#34d399": "緑",
-  "#2dd4bf": "青緑",
-  "#22d3ee": "シアン",
-  "#60a5fa": "青",
-  "#6366f1": "藍",
-  "#a78bfa": "紫",
-  "#f472b6": "ピンク",
-  "#94a3b8": "灰",
-};
 
 /** 未接続タブの中身: 保存済み接続の一覧(フォルダ+D&D対応) + 編集フォーム */
 export function ConnectionPicker({
@@ -257,6 +247,12 @@ export function ConnectionPicker({
 
   /** フォルダの属性 (開閉・名前・色) を変えつつ、並び順は維持して保存する */
   const updateFolders = (next: FolderInfo[]) => saveLayout(tree, next);
+
+  /** すべてのフォルダを閉じる / 開く (中のフォルダも含む) */
+  const setAllCollapsed = (collapsed: boolean) => {
+    if (folders.every((f) => f.collapsed === collapsed)) return;
+    updateFolders(folders.map((f) => ({ ...f, collapsed })));
+  };
 
   const toggleFolder = (id: string) => {
     updateFolders(
@@ -543,20 +539,61 @@ export function ConnectionPicker({
           <span className="picker-side-title">接続先</span>
           <span className="panel-count">{connections.length}</span>
           <span className="toolbar-spacer" />
+          {/* 絞り込み中は木を出していないので、開閉しても見た目が変わらない */}
+          {folders.length > 0 && !filtered && (
+            <>
+              <IconButton
+                className="pane-icon-btn"
+                tipLeft
+                label="すべてのフォルダを開く"
+                disabled={folders.every((f) => !f.collapsed)}
+                onClick={() => setAllCollapsed(false)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+                  <path
+                    d="m7 15 5 5 5-5M7 9l5-5 5 5"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </IconButton>
+              <IconButton
+                className="pane-icon-btn"
+                tipLeft
+                label="すべてのフォルダを閉じる"
+                disabled={folders.every((f) => f.collapsed)}
+                onClick={() => setAllCollapsed(true)}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+                  <path
+                    d="m7 20 5-5 5 5M7 4l5 5 5-5"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </IconButton>
+            </>
+          )}
+          {/* 一番よく使う入口なので、＋だけにせず文字を添えて主ボタンの色にする */}
           <IconButton
-            className="pane-icon-btn"
+            className="btn-primary picker-new-btn"
             tipLeft
             label="新しい接続先を作成"
             onClick={() => guard(onNewFavorite)}
           >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden>
               <path
                 d="M12 5v14M5 12h14"
                 stroke="currentColor"
-                strokeWidth="2"
+                strokeWidth="3"
                 strokeLinecap="round"
               />
             </svg>
+            新規
           </IconButton>
         </div>
 
@@ -776,28 +813,42 @@ export function ConnectionPicker({
                 </button>
               );
             })()}
-          {menu.target.kind !== "blank" && (
-            <div className="color-row">
-              {PRESET_COLORS.map((color) => (
-                <button
-                  key={color}
-                  className="color-swatch has-tooltip"
-                  style={{ background: color }}
-                  data-tooltip={COLOR_NAMES[color] ?? color}
-                  aria-label={`アイコンの色: ${COLOR_NAMES[color] ?? color}`}
-                  onClick={() => applyColor(color)}
-                />
-              ))}
-              <button
-                className="color-swatch reset has-tooltip"
-                data-tooltip="既定色に戻す"
-                aria-label="アイコンの色を既定に戻す"
-                onClick={() => applyColor(undefined)}
-              >
-                ×
-              </button>
-            </div>
-          )}
+          {menu.target.kind !== "blank" &&
+            (() => {
+              // 今の色に印を付ける (色が多いので、どれを選んでいるか見失わないように)
+              const t = menu.target;
+              const current =
+                t.kind === "folder"
+                  ? folders.find((f) => f.id === t.id)?.color
+                  : menuConn?.color;
+              return (
+                <>
+                  <div className="color-row">
+                    {CONNECTION_COLORS.map((color) => (
+                      <button
+                        key={color}
+                        className={
+                          "color-swatch has-tooltip" +
+                          (color === current ? " checked" : "")
+                        }
+                        style={{ background: color }}
+                        data-tooltip={COLOR_NAMES[color] ?? color}
+                        aria-label={`アイコンの色: ${COLOR_NAMES[color] ?? color}`}
+                        aria-pressed={color === current}
+                        onClick={() => applyColor(color)}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    className="context-item"
+                    disabled={!current}
+                    onClick={() => applyColor(undefined)}
+                  >
+                    色を既定に戻す
+                  </button>
+                </>
+              );
+            })()}
           {menu.target.kind === "folder" && (
             <>
               <button
