@@ -590,6 +590,22 @@ fn strip_leading_comments(mut s: &str) -> &str {
     }
 }
 
+/// エラーの案内に添える、文の書き出し。
+///
+/// 先頭のコメントを飛ばし、改行や字下げを空白1つに詰めて、長ければ切る
+pub fn sql_preview(sql: &str) -> String {
+    const MAX: usize = 80;
+    let flat = strip_leading_comments(sql)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if flat.chars().count() > MAX {
+        format!("{}…", flat.chars().take(MAX).collect::<String>())
+    } else {
+        flat
+    }
+}
+
 /// SQLの先頭キーワード (コメントと囲みの括弧を除いた最初の単語) を大文字で返す。
 ///
 /// `(SELECT …) UNION (SELECT …)` のように括弧で囲んで書くこともできる。

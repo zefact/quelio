@@ -1230,9 +1230,11 @@ pub async fn run_query(
     let transaction = wrap != TxnWrap::None;
     let dialect = session.dialect;
     let effects: Vec<Option<bool>> = analyzed.iter().map(|a| a.txn_effect(db_type)).collect();
-    if transaction && effects.iter().any(|e| e.is_some()) {
+    if transaction {
         // Quelio側の BEGIN 〜 COMMIT と二重になり、どこまでが取り消せるのか決まらない
-        return Err(TXN_MIX_MSG.to_string());
+        if let Some(msg) = txn_mix_error(db_type, &stmts, &analyzed) {
+            return Err(msg);
+        }
     }
     // 入れ子の BEGIN はDBによって黙って別の意味になる
     if session.txn == TxnState::User && effects.contains(&Some(true)) {
@@ -2017,6 +2019,58 @@ async fn txn_for_test(sessions: &Sessions, session_id: &str) -> TxnState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mix(db: DbType, d: query::Dialect, sqls: &[&str]) -> Option<String> {
+        let stmts: Vec<String> = sqls.iter().map(|s| s.to_string()).collect();
+        let analyzed: Vec<query::Analyzed> =
+            stmts.iter().map(|s| query::Analyzed::new(d, s)).collect();
+        txn_mix_error(db, &stmts, &analyzed)
+    }
+
+    #[test]
+    fn トランザクション実行とddlが重なったら_その文と理由を示す() {
+        let msg = mix(
+            DbType::Mysql,
+            query::Dialect::MYSQL,
+            &[
+                "UPDATE t SET a = 1",
+                "-- ①カラム名変更\nALTER TABLE t\n  CHANGE a b int NOT NULL COMMENT '原価'",
+            ],
+        )
+        .unwrap();
+        assert!(msg.contains("MySQL では ALTER などの文"), "{msg}");
+        // 先頭のコメントは外し、改行は詰める
+        assert!(
+            msg.ends_with("対象: ALTER TABLE t CHANGE a b int NOT NULL COMMENT '原価'"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn begin_や_commit_を書いたときは今までの案内() {
+        let my = |sqls: &[&str]| mix(DbType::Mysql, query::Dialect::MYSQL, sqls);
+        assert_eq!(my(&["BEGIN", "UPDATE t SET a = 1"]).as_deref(), Some(TXN_MIX_MSG));
+        // DDLより前にあっても、COMMIT などを書いたほうを優先して案内する
+        assert_eq!(
+            my(&["ALTER TABLE t ADD c int", "COMMIT"]).as_deref(),
+            Some(TXN_MIX_MSG)
+        );
+        assert_eq!(my(&["SET autocommit = 0"]).as_deref(), Some(TXN_MIX_MSG));
+        // トランザクションに関わらない文だけなら止めない
+        assert_eq!(my(&["UPDATE t SET a = 1", "SELECT 1"]), None);
+    }
+
+    #[test]
+    fn postgresqlのddlはトランザクションで取り消せるので止めない() {
+        assert_eq!(
+            mix(
+                DbType::Postgresql,
+                query::Dialect::POSTGRESQL,
+                &["ALTER TABLE t ADD c int", "UPDATE t SET c = 1"]
+            ),
+            None
+        );
+    }
 
     #[test]
     fn 切断の見分け_mysql() {

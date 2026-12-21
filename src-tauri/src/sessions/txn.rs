@@ -93,6 +93,35 @@ pub const TXN_MIX_MSG: &str = concat!(
     "どちらか一方にしてください。"
 );
 
+/// 「トランザクションで実行」と重ねられない文があれば、その案内を返す。
+///
+/// BEGIN / COMMIT などを書いたときは [`TXN_MIX_MSG`]。
+/// MySQLの ALTER などは書いた人にトランザクションを触る意図が無いので、
+/// 何が引っかかったのか分かるよう、文とその理由を示す
+pub fn txn_mix_error(db: DbType, stmts: &[String], analyzed: &[query::Analyzed]) -> Option<String> {
+    let mut implicit = None;
+    for (sql, a) in stmts.iter().zip(analyzed) {
+        if a.txn_effect(db).is_none() {
+            continue;
+        }
+        if !a.implicit_commit(db) {
+            return Some(TXN_MIX_MSG.to_string());
+        }
+        implicit.get_or_insert((sql, a.head()));
+    }
+    let (sql, head) = implicit?;
+    Some(format!(
+        concat!(
+            "MySQL では {head} などの文を実行すると、その時点で自動的にコミットされます。\n",
+            "「トランザクションで実行」がONでも、エラーのときに取り消せません。\n",
+            "トランザクションをOFFにするか、この文を分けて実行してください。\n\n",
+            "対象: {sql}"
+        ),
+        head = head,
+        sql = query::sql_preview(sql)
+    ))
+}
+
 /// 利用者が開いたトランザクションが残っているときの案内
 pub const USER_TXN_MSG: &str = concat!(
     "SQLで開いたトランザクションが残っています。\n",

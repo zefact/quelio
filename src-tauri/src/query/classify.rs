@@ -256,11 +256,17 @@ impl Analyzed {
                 Some(!autocommit_on(&flat))
             }
             // MySQLはDDLなどで暗黙コミットする (開いていたトランザクションは終わる)
-            _ if db == DbType::Mysql && MYSQL_IMPLICIT_COMMIT.contains(&self.head.as_str()) => {
-                Some(false)
-            }
+            _ if self.implicit_commit(db) => Some(false),
             _ => None,
         }
+    }
+
+    /// 実行すると暗黙にコミットされる文か (MySQLの ALTER・CREATE など)。
+    ///
+    /// BEGIN / COMMIT と違い、利用者はトランザクションを触るつもりで書いていない。
+    /// 「トランザクションで実行」と重なったときの案内を分けるために使う
+    pub fn implicit_commit(&self, db: DbType) -> bool {
+        db == DbType::Mysql && MYSQL_IMPLICIT_COMMIT.contains(&self.head.as_str())
     }
 
     /// データを変更するキーワードを含むか (単語として一致するもののみ)。

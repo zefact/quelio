@@ -595,7 +595,14 @@ export function CsvGrid({
   const startEdit = (at: CsvCursor, initial?: string) => {
     if (!onEdit) return;
     const cur = rows.row(at.row)?.[at.col] ?? "";
-    setEditing({ at, text: initial ?? cur });
+    const text = initial ?? cur;
+    /*
+     * 印は末尾に置く。
+     * textarea は出した直後に印が先頭へ来るので、そのままだと
+     * 打ち始めた1文字目の前へ2文字目が入ってしまう
+     */
+    caret.current = text.length;
+    setEditing({ at, text });
   };
 
   const commit = (move: "down" | "up" | "right" | "none") => {
