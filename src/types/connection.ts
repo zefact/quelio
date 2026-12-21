@@ -140,6 +140,11 @@ export interface FolderInfo {
   collapsed: boolean;
   /** アイコン色 (#rrggbb。未設定なら既定のアンバー) */
   color?: string;
+  /**
+   * 親フォルダのID (未設定なら一番上の階層)。
+   * フォルダは2階層までなので、親になれるのは一番上の階層のフォルダだけ
+   */
+  parentId?: string;
 }
 
 /** 保存される接続先一式 (配列順 = 表示順) */

@@ -170,7 +170,7 @@ export function SettingsGeneral({ notify }: Props) {
         </SettingRow>
         <SettingRow
           title="SQL実行のタイムアウト"
-          desc="この秒数を超えたSQL実行はエラーで打ち切ります。0にすると無制限です。次の実行から適用されます。"
+          desc="SELECT など読み取りだけのSQLが、この秒数を超えたらエラーで打ち切ります (サーバー側の実行も止めます)。INSERT・UPDATE・ALTER などは、途中でやめると反映されたか分からなくなるため、終わるまで待ちます。0にすると無制限です。次の実行から適用されます。"
         >
           <div className="timeout-field">
             <input

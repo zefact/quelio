@@ -220,6 +220,12 @@
   border-left: 1px solid var(--border);
 }
 
+/* 中のフォルダの中身は字下げを浅くする (一覧の幅が狭いので、名前とホストを削りすぎない) */
+.folder-children .folder-children {
+  padding-left: 20px !important;
+  margin-left: 8px;
+}
+
 /* 子項目の左端に短い横線を出して、フォルダ配下であることを分かりやすくする */
 .folder-children > li {
   position: relative;

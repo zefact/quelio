@@ -193,32 +193,68 @@ pub fn delete_connection(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// フォルダを作成して返す
+/// フォルダを作成して返す。
+///
+/// `parent_id` を渡すと、そのフォルダの中に作る (中を見せるため親は開く)。
+/// フォルダは2階層までなので、親が一番上の階層のフォルダでなければ一番上に作る
 #[tauri::command]
-pub fn create_folder(app: AppHandle, name: String) -> Result<FolderInfo, String> {
+pub fn create_folder(
+    app: AppHandle,
+    name: String,
+    parent_id: Option<String>,
+) -> Result<FolderInfo, String> {
     let mut store = storage::load(&app)?;
+    let folder = add_folder(&mut store, name, parent_id);
+    storage::save(&app, &store)?;
+    Ok(folder)
+}
+
+fn add_folder(store: &mut ConnectionStore, name: String, parent_id: Option<String>) -> FolderInfo {
+    let parent = parent_id.and_then(|pid| {
+        let p = store
+            .folders
+            .iter_mut()
+            .find(|f| f.id == pid && f.parent_id.is_none())?;
+        p.collapsed = false;
+        Some(pid)
+    });
     let folder = FolderInfo {
         id: uuid::Uuid::new_v4().to_string(),
         name,
         collapsed: false,
         color: None,
+        parent_id: parent,
     };
     store.folders.push(folder.clone());
-    storage::save(&app, &store)?;
-    Ok(folder)
+    folder
 }
 
-/// フォルダを削除する (中の接続はルート直下に移動)
+/// フォルダを削除する。
+///
+/// 中の接続と中のフォルダは消さずに、ひとつ上の階層へ出す
+/// (一番上のフォルダなら一番上の階層、中のフォルダなら親のフォルダへ)
 #[tauri::command]
 pub fn delete_folder(app: AppHandle, id: String) -> Result<(), String> {
     let mut store = storage::load(&app)?;
-    store.folders.retain(|f| f.id != id);
-    for c in store.connections.iter_mut() {
-        if c.folder_id.as_deref() == Some(id.as_str()) {
-            c.folder_id = None;
+    remove_folder(&mut store, &id);
+    storage::save(&app, &store)
+}
+
+fn remove_folder(store: &mut ConnectionStore, id: &str) {
+    let Some(pos) = store.folders.iter().position(|f| f.id == id) else {
+        return;
+    };
+    let up = store.folders.remove(pos).parent_id;
+    for f in store.folders.iter_mut() {
+        if f.parent_id.as_deref() == Some(id) {
+            f.parent_id = up.clone();
         }
     }
-    storage::save(&app, &store)
+    for c in store.connections.iter_mut() {
+        if c.folder_id.as_deref() == Some(id) {
+            c.folder_id = up.clone();
+        }
+    }
 }
 
 /// フォルダ一覧(名前・並び・折りたたみ)と接続の並び/所属を一括保存する
@@ -462,6 +498,53 @@ pub async fn create_sample_database(app: AppHandle) -> Result<String, String> {
 mod tests {
     use super::*;
     use crate::models::AiAccess;
+
+    fn conn_in(id: &str, folder: Option<&str>) -> ConnectionProfile {
+        ConnectionProfile {
+            id: id.to_string(),
+            folder_id: folder.map(String::from),
+            ..profile(id, AiAccess::None)
+        }
+    }
+
+    #[test]
+    fn フォルダの中にフォルダを作れるのは一番上のフォルダだけ() {
+        let mut store = ConnectionStore::default();
+        let top = add_folder(&mut store, "A".into(), None);
+        store.folders[0].collapsed = true;
+        let sub = add_folder(&mut store, "B".into(), Some(top.id.clone()));
+        assert_eq!(sub.parent_id.as_deref(), Some(top.id.as_str()));
+        // 中を見せるため、親は開く
+        assert!(!store.folders[0].collapsed);
+        // 3階層目は作らず、一番上に作る
+        let third = add_folder(&mut store, "C".into(), Some(sub.id.clone()));
+        assert_eq!(third.parent_id, None);
+        // 無い親を指定しても一番上
+        let lost = add_folder(&mut store, "D".into(), Some("zzz".into()));
+        assert_eq!(lost.parent_id, None);
+    }
+
+    #[test]
+    fn フォルダを消すと中身はひとつ上の階層へ出る() {
+        let mut store = ConnectionStore::default();
+        let top = add_folder(&mut store, "A".into(), None);
+        let sub = add_folder(&mut store, "B".into(), Some(top.id.clone()));
+        store.connections = vec![
+            conn_in("c1", Some(&top.id)),
+            conn_in("c2", Some(&sub.id)),
+        ];
+        // 中のフォルダを消すと、中の接続は親のフォルダへ
+        let mut s1 = store.clone();
+        remove_folder(&mut s1, &sub.id);
+        assert_eq!(s1.folders.len(), 1);
+        assert_eq!(s1.connections[1].folder_id.as_deref(), Some(top.id.as_str()));
+        // 一番上のフォルダを消すと、中のフォルダと接続は一番上の階層へ
+        let mut s2 = store.clone();
+        remove_folder(&mut s2, &top.id);
+        assert_eq!(s2.folders[0].parent_id, None);
+        assert_eq!(s2.connections[0].folder_id, None);
+        assert_eq!(s2.connections[1].folder_id.as_deref(), Some(sub.id.as_str()));
+    }
 
     #[test]
     fn 本番の接続に更新は許可できない() {

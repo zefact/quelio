@@ -1378,10 +1378,11 @@ pub async fn run_query(
             session.txn = TxnState::User;
         }
 
+        let secs = stmt_timeout_secs(timeout_secs, &analyzed[i], explain.as_deref());
         let res = match &mut session.conn {
-            DbConn::MySql(conn) => query::run_mysql(conn, &plan, mode, timeout_secs).await,
-            DbConn::Pg(conn) => query::run_pg(conn, &plan, mode, timeout_secs).await,
-            DbConn::Sqlite(conn) => query::run_sqlite(conn, &plan, mode, timeout_secs).await,
+            DbConn::MySql(conn) => query::run_mysql(conn, &plan, mode, secs).await,
+            DbConn::Pg(conn) => query::run_pg(conn, &plan, mode, secs).await,
+            DbConn::Sqlite(conn) => query::run_sqlite(conn, &plan, mode, secs).await,
             DbConn::Kv(_) => unreachable!(),
         };
 
@@ -1409,6 +1410,13 @@ pub async fn run_query(
                 }
                 // タイムアウトは応答の途中で打ち切るため、接続の状態がずれうる。
                 // 接続が切れたときも含め、次の操作で必ず生存確認 (ping) が走るようにしておく
+                // 時間切れは読み取りの文だけに掛けている。待つのをやめただけなので、
+                // サーバー側でも止めて、接続を次に使える状態に戻す
+                let stopped = if e.is_timeout() {
+                    Some(stop_after_timeout(session, qlog, &label, &db_label).await)
+                } else {
+                    None
+                };
                 if e.is_timeout() || looks_disconnected(&e.message) {
                     mark_needs_ping(session);
                 }
@@ -1417,6 +1425,9 @@ pub async fn run_query(
                 } else {
                     format!("{}文目でエラー: {e}", i + 1)
                 };
+                if let Some(stopped) = stopped {
+                    msg = format!("{msg}\n{}", timeout_note(stopped, secs));
+                }
                 if transaction {
                     match end_txn(session, qlog, &label, &db_label, false).await {
                         // 読み取り専用で包んだときは、取り消す変更がそもそも無い
@@ -1852,6 +1863,82 @@ async fn discard_rest(
     }
 }
 
+/**
+ * その文に掛ける時間切れの秒数 (0は無制限)。
+ *
+ * 時間切れにするのは、読み取りだけの文 (SELECT・SHOW など) と、
+ * 実際には実行しない実行計画 (EXPLAIN) に限る。
+ * INSERT・UPDATE・DDL は、こちらが待つのをやめてもサーバー側では最後まで動いて確定しうる。
+ * 「エラーと出たのに反映されていた」を避けるため、終わるまで待つ (止めたいときは中止ボタン)。
+ * EXPLAIN ANALYZE は中の文を実際に実行するので、中の文で決める
+ */
+fn stmt_timeout_secs(secs: u64, stmt: &query::Analyzed, explain: Option<&str>) -> u64 {
+    let plan_only = explain.is_some_and(|m| m != "analyze");
+    if plan_only || stmt.is_read_only() {
+        secs
+    } else {
+        0
+    }
+}
+
+/// 時間切れのエラーに添える説明
+fn timeout_note(stopped: Option<bool>, secs: u64) -> String {
+    let what = match stopped {
+        Some(true) => "サーバー側の実行も止めました。",
+        Some(false) => "サーバー側の実行を止められませんでした。しばらく動き続けることがあります。",
+        // SQLiteは止めに行かない
+        None => "",
+    };
+    format!("{what}読み取りの文は{secs}秒で打ち切ります (設定の「SQL実行のタイムアウト」で変えられます)。")
+}
+
+/**
+ * 時間切れで待つのをやめた文を、サーバー側でも止める。
+ *
+ * 止めないと、画面ではエラーなのにサーバーでは重いSELECTが動き続け、
+ * この接続も応答を待ったまま塞がる (次の操作がその終わりまで待たされる)。
+ * 中止ボタンと同じ方法 (KILL QUERY / pg_cancel_backend) で止め、届いたエラーを読み捨てる。
+ *
+ * 止めて接続が使える状態に戻れば Some(true)、止められなければ Some(false)。
+ * SQLiteは別の仕組み (中止の印) で、印を落とす前の後始末 (ROLLBACK) まで止めてしまうので、
+ * ここでは何もしない (None)
+ */
+async fn stop_after_timeout(
+    session: &mut Session,
+    qlog: &QueryLog,
+    label: &str,
+    db_label: &str,
+) -> Option<bool> {
+    if matches!(session.conn, DbConn::Sqlite(_) | DbConn::Kv(_)) {
+        return None;
+    }
+    qlog.add(label, db_label, "-- 時間切れのため、サーバー側の実行を止めます");
+    let cancel = session.cancel.clone();
+    let sent = matches!(
+        timeout(CLOSE_TIMEOUT, cancel_query(&cancel, qlog, &session.id)).await,
+        Ok(Ok(()))
+    );
+    if !sent {
+        return Some(false);
+    }
+    // 1回目は止めた文のエラーを受け取るので結果は見ない。2回目が通れば次の操作はすぐ始められる
+    let ready = match &mut session.conn {
+        DbConn::MySql(c) => {
+            let _ = timeout(CLOSE_TIMEOUT, c.ping()).await;
+            matches!(timeout(PING_TIMEOUT, c.ping()).await, Ok(Ok(())))
+        }
+        DbConn::Pg(c) => {
+            let _ = timeout(CLOSE_TIMEOUT, c.ping()).await;
+            matches!(timeout(PING_TIMEOUT, c.ping()).await, Ok(Ok(())))
+        }
+        DbConn::Sqlite(_) | DbConn::Kv(_) => true,
+    };
+    if !ready {
+        mark_needs_ping(session);
+    }
+    Some(true)
+}
+
 /// 次の操作の入口で必ず生存確認が走るように、最終使用時刻を巻き戻す
 fn mark_needs_ping(session: &mut Session) {
     session.last_used = std::time::Instant::now()
@@ -2058,6 +2145,58 @@ mod tests {
         assert_eq!(my(&["SET autocommit = 0"]).as_deref(), Some(TXN_MIX_MSG));
         // トランザクションに関わらない文だけなら止めない
         assert_eq!(my(&["UPDATE t SET a = 1", "SELECT 1"]), None);
+    }
+
+    #[test]
+    fn mysqlの一時テーブルの作成と削除はトランザクションで実行できる() {
+        let my = |sqls: &[&str]| mix(DbType::Mysql, query::Dialect::MYSQL, sqls);
+        assert_eq!(
+            my(&[
+                "CREATE TEMPORARY TABLE tmp SELECT id FROM t",
+                "UPDATE t JOIN tmp USING (id) SET t.a = 1",
+                "DROP TEMPORARY TABLE tmp",
+            ]),
+            None
+        );
+        // 一時テーブルでも索引を作るとコミットされるので止める
+        let msg = my(&[
+            "CREATE TEMPORARY TABLE tmp (a int)",
+            "CREATE INDEX i ON tmp (a)",
+        ])
+        .unwrap();
+        assert!(msg.ends_with("対象: CREATE INDEX i ON tmp (a)"), "{msg}");
+    }
+
+    #[test]
+    fn タイムアウトは読み取りの文と実行計画だけに掛ける() {
+        let secs = |d: query::Dialect, sql: &str, explain: Option<&str>| {
+            stmt_timeout_secs(60, &query::Analyzed::new(d, sql), explain)
+        };
+        let my = query::Dialect::MYSQL;
+        assert_eq!(secs(my, "SELECT * FROM t", None), 60);
+        assert_eq!(secs(my, "SHOW TABLES", None), 60);
+        assert_eq!(secs(my, "WITH a AS (SELECT 1) SELECT * FROM a", None), 60);
+        // 書き込み・DDLは終わるまで待つ
+        assert_eq!(secs(my, "INSERT INTO t VALUES (1)", None), 0);
+        assert_eq!(secs(my, "UPDATE t SET a = 1", None), 0);
+        assert_eq!(secs(my, "CREATE INDEX i ON t (a)", None), 0);
+        assert_eq!(secs(my, "ALTER TABLE t ADD c int", None), 0);
+        assert_eq!(secs(my, "INSERT INTO t SELECT * FROM u", None), 0);
+        // 行ロックを取る SELECT も書き込みと同じに扱う
+        assert_eq!(secs(my, "SELECT * FROM t FOR UPDATE", None), 0);
+        // 実行計画だけなら実行しないので掛ける。ANALYZE は中の文で決める
+        assert_eq!(secs(my, "UPDATE t SET a = 1", Some("plan")), 60);
+        assert_eq!(secs(my, "SELECT * FROM t", Some("analyze")), 60);
+        assert_eq!(secs(my, "UPDATE t SET a = 1", Some("analyze")), 0);
+        let pg = query::Dialect::POSTGRESQL;
+        assert_eq!(secs(pg, "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", None), 0);
+    }
+
+    #[test]
+    fn タイムアウトの説明は止めたかどうかで変える() {
+        assert!(timeout_note(Some(true), 60).starts_with("サーバー側の実行も止めました。"));
+        assert!(timeout_note(Some(false), 60).starts_with("サーバー側の実行を止められませんでした。"));
+        assert!(timeout_note(None, 30).starts_with("読み取りの文は30秒で打ち切ります"));
     }
 
     #[test]

@@ -231,9 +231,11 @@ function App() {
 
   // ---------- フォルダ・並べ替え ----------
 
-  const handleCreateFolder = async (): Promise<FolderInfo | null> => {
+  const handleCreateFolder = async (
+    parentId?: string,
+  ): Promise<FolderInfo | null> => {
     try {
-      const folder = await createFolder("新しいフォルダ");
+      const folder = await createFolder("新しいフォルダ", parentId);
       await reload();
       return folder;
     } catch {

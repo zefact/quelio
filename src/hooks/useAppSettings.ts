@@ -10,7 +10,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   structureCommentMode: "comment",
   headerLabelMode: "name",
   showRowNumbers: true,
-  queryTimeoutSecs: 60,
+  queryTimeoutSecs: 300,
   downloadDir: "",
   exportDirMode: "",
   autocompleteEnabled: true,

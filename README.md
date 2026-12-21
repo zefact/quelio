@@ -19,7 +19,7 @@ macOS (Apple Silicon) / Windows で動作します。UIは日本語専用です�
   - SSM には AWS CLI v2 と Session Manager プラグインが要ります
     - macOS: `brew install awscli` / `brew install --cask session-manager-plugin`
     - Windows: AWS のサイトから `AWSCLIV2.msi` と `SessionManagerPluginSetup.exe` を入れる
-- 接続先のプロファイル管理 (フォルダ分け・並び替え・アイコン色)
+- 接続先のプロファイル管理 (フォルダ分け (2階層まで)・並び替え・アイコン色)
 - タブ式セッション、テーブル構造表示 (カラム / インデックス / テーブル情報)
   - テーブル一覧の右クリックから、名前やSQLのコピー・SELECT / INSERT のひな形・正確な件数・ダンプ・CSV取り込みなどを呼び出せます (種類ごとに区切って並べています)
 - カラムコメントから「論理名 (日本語名)」を取り出して表示

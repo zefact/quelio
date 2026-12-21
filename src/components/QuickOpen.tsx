@@ -5,6 +5,7 @@ import { filterActions } from "../quickActions";
 import type { QuickAction } from "../quickActions";
 import type { ConnectionProfile, FolderInfo } from "../types";
 import { imeBusy } from "../ime";
+import { folderPath } from "../connectionTree";
 
 interface Props {
   connections: ConnectionProfile[];
@@ -17,8 +18,9 @@ interface Props {
 }
 
 /** 所属フォルダの名前 (無ければ空) */
+/** 入っているフォルダ (中のフォルダなら「親 / 子」) */
 function folderName(folders: FolderInfo[], id: string | undefined) {
-  return folders.find((f) => f.id === id)?.name ?? "";
+  return folderPath(folders, id);
 }
 
 /**

@@ -149,8 +149,12 @@ export function revealSavedSecret(
   return call("reveal_saved_secret", { id, kind });
 }
 
-export function createFolder(name: string): Promise<FolderInfo> {
-  return call("create_folder", { name });
+/** フォルダを作る。parentId を渡すとそのフォルダの中に作る (一番上のフォルダのみ) */
+export function createFolder(
+  name: string,
+  parentId?: string,
+): Promise<FolderInfo> {
+  return call("create_folder", { name, parentId: parentId ?? null });
 }
 
 export function deleteFolder(id: string): Promise<void> {

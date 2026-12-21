@@ -277,6 +277,8 @@ pub fn save(app: &AppHandle, store: &ConnectionStore) -> Result<(), String> {
     let keys = crypto::master_keys(app)?;
     let key = keys.primary();
     let mut enc = store.clone();
+    // フォルダは2階層まで (取り込み・古い版との行き来で崩れていても、保存する形は揃える)
+    enc.normalize_folders();
     for c in &mut enc.connections {
         // 復号できなかった値は暗号文のまま渡ってくる。
         // encryptは暗号文をそのまま返すので、元の値が保たれる

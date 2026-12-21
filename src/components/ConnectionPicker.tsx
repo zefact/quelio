@@ -20,11 +20,24 @@ import { useDismiss } from "../hooks/useDismiss";
 import { imeBusy } from "../ime";
 import { isProfileDirty } from "../connectionDirty";
 import { emptyProfile } from "../types";
+import {
+  connCount,
+  isTopFolder,
+  moveItem,
+  layoutToSave,
+  parentOfFolder,
+  resolveTree,
+  snapshotTree,
+  type DragItem,
+  type DropTarget,
+  type TreeLayout,
+} from "../connectionTree";
 
 interface Props {
   tab: WorkTab;
   store: ConnectionStore;
-  onCreateFolder: () => Promise<FolderInfo | null>;
+  /** フォルダを作る (parentId を渡すとその中に作る) */
+  onCreateFolder: (parentId?: string) => Promise<FolderInfo | null>;
   /** お試し用のサンプルSQLite DBを作って開く */
   onOpenSample: () => void;
   /** ヘルプを開く (ホームの入口) */
@@ -57,21 +70,6 @@ interface Props {
   onTest: () => void;
   onConnect: (profile: ConnectionProfile) => void;
 }
-
-type DragItem = { type: "conn" | "folder"; id: string };
-/** ドロップ先: 項目の前/後ろ、フォルダの中、一覧の末尾 */
-type DropTarget =
-  | { type: "before"; id: string }
-  | { type: "after"; id: string }
-  | { type: "into-folder"; id: string }
-  /** 置けない場所 (フォルダをフォルダの中へ 等)。線は出さず、置けないことを示す */
-  | { type: "denied"; id: string }
-  | { type: "root-end" };
-
-/** ルート階層に並ぶ項目 (フォルダ or フォルダ未所属の接続) */
-type RootItem =
-  | { kind: "folder"; folder: FolderInfo }
-  | { kind: "conn"; conn: ConnectionProfile };
 
 interface MenuState {
   x: number;
@@ -239,183 +237,26 @@ export function ConnectionPicker({
   /** 削除の確認中のフォルダ (中の接続がどうなるかを見せてから消す) */
   const [deletingFolder, setDeletingFolder] = useState<FolderInfo | null>(null);
 
-  const childrenOf = useMemo(() => {
-    const map = new Map<string, ConnectionProfile[]>();
-    for (const f of folders) map.set(f.id, []);
-    for (const c of connections) {
-      if (c.folderId && map.has(c.folderId)) {
-        map.get(c.folderId)!.push(c);
-      }
-    }
-    return map;
-  }, [folders, connections]);
-
-  const rootConnections = useMemo(
-    () =>
-      connections.filter((c) => !c.folderId || !childrenOf.has(c.folderId)),
-    [connections, childrenOf]
+  /** 今の並び (IDだけ)。動かす計算はこれを元に connectionTree で行う */
+  const tree = useMemo(() => snapshotTree(store), [store]);
+  const { rootItems, subFoldersOf, connsOf } = useMemo(
+    () => resolveTree(store, tree),
+    [store, tree]
   );
-
-  /**
-   * ルート階層の表示順 (フォルダと接続の混在)。
-   * 保存された rootOrder を優先し、そこに無いものは
-   * 従来どおり「フォルダ → 接続」の順で末尾に並べる
-   */
-  const rootItems = useMemo<RootItem[]>(() => {
-    const items: RootItem[] = [];
-    const used = new Set<string>();
-    for (const id of store.rootOrder ?? []) {
-      const f = folders.find((x) => x.id === id);
-      if (f) {
-        items.push({ kind: "folder", folder: f });
-        used.add(id);
-        continue;
-      }
-      const c = rootConnections.find((x) => x.id === id);
-      if (c) {
-        items.push({ kind: "conn", conn: c });
-        used.add(id);
-      }
-    }
-    for (const f of folders) {
-      if (!used.has(f.id)) items.push({ kind: "folder", folder: f });
-    }
-    for (const c of rootConnections) {
-      if (!used.has(c.id)) items.push({ kind: "conn", conn: c });
-    }
-    return items;
-  }, [folders, rootConnections, store.rootOrder]);
-
-  const rootItemId = (it: RootItem) =>
-    it.kind === "folder" ? it.folder.id : it.conn.id;
-
-  /** 指定IDが属するルート項目のID (フォルダ内の接続なら親フォルダ) */
-  const rootAnchorOf = (id: string): string | null => {
-    if (rootItems.some((it) => rootItemId(it) === id)) return id;
-    const parent = folders.find((f) =>
-      (childrenOf.get(f.id) ?? []).some((c) => c.id === id)
-    );
-    return parent?.id ?? null;
-  };
 
   // メニューは画面のどこかをクリックしたら閉じる
   useDismiss(!!menu, () => setMenu(null));
 
   // ---------- 並び順の保存 ----------
 
-  /** 現在の並びを (ルート項目ID, フォルダID→子接続ID) として取り出す */
-  const snapshot = () => ({
-    rootIds: rootItems.map(rootItemId),
-    childIds: new Map(
-      folders.map((f) => [
-        f.id,
-        (childrenOf.get(f.id) ?? []).map((c) => c.id),
-      ])
-    ),
-  });
-
-  /** 現在の表示順を LayoutEntry[] にする (保存・色変更などで使う) */
-  const currentEntries = (): LayoutEntry[] => {
-    const { rootIds, childIds } = snapshot();
-    return buildEntries(rootIds, childIds);
-  };
-
-  /** ルート順とフォルダの子から、保存用の並び順を組み立てる */
-  const buildEntries = (
-    rootIds: string[],
-    childIds: Map<string, string[]>
-  ): LayoutEntry[] => {
-    const entries: LayoutEntry[] = [];
-    const done = new Set<string>();
-    for (const id of rootIds) {
-      const kids = childIds.get(id);
-      if (kids) {
-        // フォルダ: 直下の接続を続けて並べる
-        for (const cid of kids) entries.push({ id: cid, folderId: id });
-        done.add(id);
-      } else {
-        entries.push({ id, folderId: undefined });
-      }
-    }
-    // ルート順に載っていないフォルダの中身も失わないようにする
-    for (const [fid, kids] of childIds) {
-      if (done.has(fid)) continue;
-      for (const cid of kids) entries.push({ id: cid, folderId: fid });
-    }
-    return entries;
-  };
-
-  /** 並び替え結果を保存する (フォルダ配列もルート順に合わせる) */
-  const applyOrder = (rootIds: string[], childIds: Map<string, string[]>) => {
-    const rank = (id: string) => {
-      const i = rootIds.indexOf(id);
-      return i < 0 ? Number.MAX_SAFE_INTEGER : i;
-    };
-    const nextFolders = [...folders].sort((a, b) => rank(a.id) - rank(b.id));
-    onLayout(nextFolders, buildEntries(rootIds, childIds), rootIds);
-  };
-
-  /** 並びから対象IDを取り除く */
-  const withoutItem = (
-    rootIds: string[],
-    childIds: Map<string, string[]>,
-    id: string
-  ) => ({
-    rootIds: rootIds.filter((x) => x !== id),
-    childIds: new Map(
-      [...childIds].map(([k, v]) => [k, v.filter((x) => x !== id)])
-    ),
-  });
-
-  /** ルート階層の指定位置へ移動する (targetIdがnullなら末尾) */
-  const moveToRoot = (id: string, targetId: string | null, after: boolean) => {
-    const snap = snapshot();
-    const { rootIds, childIds } = withoutItem(snap.rootIds, snap.childIds, id);
-    const idx = targetId === null ? -1 : rootIds.indexOf(targetId);
-    if (idx < 0) rootIds.push(id);
-    else rootIds.splice(after ? idx + 1 : idx, 0, id);
-    applyOrder(rootIds, childIds);
-  };
-
-  /** 接続をフォルダの中 (末尾) へ移動する */
-  const moveIntoFolder = (connId: string, folderId: string) => {
-    const snap = snapshot();
-    const { rootIds, childIds } = withoutItem(
-      snap.rootIds,
-      snap.childIds,
-      connId
-    );
-    childIds.set(folderId, [...(childIds.get(folderId) ?? []), connId]);
-    applyOrder(rootIds, childIds);
-  };
-
-  /** 接続を対象項目の前後へ移動する (対象がフォルダ内ならそのフォルダ内で並べ替え) */
-  const moveConnNextTo = (connId: string, targetId: string, after: boolean) => {
-    const parent = folders.find((f) =>
-      (childrenOf.get(f.id) ?? []).some((c) => c.id === targetId)
-    );
-    if (!parent) {
-      // 対象はルート項目 (フォルダ or ルート接続)
-      moveToRoot(connId, targetId, after);
-      return;
-    }
-    const snap = snapshot();
-    const { rootIds, childIds } = withoutItem(
-      snap.rootIds,
-      snap.childIds,
-      connId
-    );
-    const kids = [...(childIds.get(parent.id) ?? [])];
-    const idx = kids.indexOf(targetId);
-    kids.splice(idx < 0 ? kids.length : after ? idx + 1 : idx, 0, connId);
-    childIds.set(parent.id, kids);
-    applyOrder(rootIds, childIds);
+  /** 並びを保存する (フォルダの属性を変えたときは next に渡す) */
+  const saveLayout = (t: TreeLayout, next: FolderInfo[] = folders) => {
+    const out = layoutToSave(next, t);
+    onLayout(out.folders, out.entries, out.rootOrder);
   };
 
   /** フォルダの属性 (開閉・名前・色) を変えつつ、並び順は維持して保存する */
-  const updateFolders = (next: FolderInfo[]) => {
-    onLayout(next, currentEntries(), rootItems.map(rootItemId));
-  };
+  const updateFolders = (next: FolderInfo[]) => saveLayout(tree, next);
 
   const toggleFolder = (id: string) => {
     updateFolders(
@@ -431,9 +272,10 @@ export function ConnectionPicker({
     setRenamingId(null);
   };
 
-  const startCreateFolder = async () => {
+  /** フォルダを作って、すぐ名前を打てるようにする (parentId があればその中に作る) */
+  const startCreateFolder = async (parentId?: string) => {
     setMenu(null);
-    const folder = await onCreateFolder();
+    const folder = await onCreateFolder(parentId);
     if (folder) {
       setRenamingId(folder.id);
       setRenameText(folder.name);
@@ -475,30 +317,10 @@ export function ConnectionPicker({
     dragItem.current = null;
     setDragging(false);
     setDropTarget(null);
-    // 置けない場所 (フォルダをフォルダの中へ 等) は何もしない
-    if (!item || !target || target.type === "denied") return;
-    // 自分自身の上に落とした場合は何もしない
-    if ("id" in target && target.id === item.id) return;
-
-    if (item.type === "conn") {
-      if (target.type === "into-folder") {
-        moveIntoFolder(item.id, target.id);
-      } else if (target.type === "root-end") {
-        moveToRoot(item.id, null, false);
-      } else {
-        moveConnNextTo(item.id, target.id, target.type === "after");
-      }
-      return;
-    }
-    // フォルダはルート階層でのみ移動する (フォルダの入れ子は作らない)
-    if (target.type === "root-end") {
-      moveToRoot(item.id, null, false);
-    } else if (target.type !== "into-folder") {
-      const anchor = rootAnchorOf(target.id);
-      if (anchor && anchor !== item.id) {
-        moveToRoot(item.id, anchor, target.type === "after");
-      }
-    }
+    if (!item || !target) return;
+    // 置けない場所 (3階層目になる 等) は何もしない
+    const next = moveItem(tree, item, target);
+    if (next) saveLayout(next);
   };
 
   const dragOver = (e: React.DragEvent, target: DropTarget | null) => {
@@ -512,38 +334,42 @@ export function ConnectionPicker({
     );
   };
 
-  /**
-   * 接続項目上のドロップ位置: 上半分なら前へ、下半分なら後ろへ挿入。
-   * フォルダをドラッグ中にフォルダ内の接続へ重ねたときは、
-   * 入れ子は作れないので、そのフォルダ自体の前後を対象にする
-   * (フォルダの中に入るような線を出さないため)
-   */
+  /** 置けない場所なら denied に置き換える (線を出さず、置けないことを示す) */
+  const orDenied = (target: DropTarget, id: string): DropTarget => {
+    const item = dragItem.current;
+    if (!item || item.id === id) return target;
+    return moveItem(tree, item, target) ? target : { type: "denied", id };
+  };
+
+  /** 接続項目上のドロップ位置: 上半分なら前へ、下半分なら後ろへ挿入 */
   const connDropTarget = (e: React.DragEvent, id: string): DropTarget => {
-    if (dragItem.current?.type === "folder") {
-      const anchor = rootAnchorOf(id);
-      // フォルダ内の接続に重ねている: 入れ子は作れないので置けない
-      if (anchor && anchor !== id) return { type: "denied", id };
-    }
     const r = e.currentTarget.getBoundingClientRect();
-    return e.clientY > r.top + r.height / 2
-      ? { type: "after", id }
-      : { type: "before", id };
+    const target: DropTarget =
+      e.clientY > r.top + r.height / 2
+        ? { type: "after", id }
+        : { type: "before", id };
+    return orDenied(target, id);
   };
 
   /**
    * フォルダ行のドロップ位置。
-   * 接続をドラッグ中は 上端/下端=フォルダの前後、中央=フォルダの中。
-   * フォルダをドラッグ中は 上半分/下半分=前後 (入れ子にはしない)
+   * 中に入れられるときは 上端/下端=フォルダの前後、中央=フォルダの中。
+   * 入れられないとき (中のフォルダへフォルダを 等) は 上半分/下半分=前後
    */
   const folderDropTarget = (e: React.DragEvent, id: string): DropTarget => {
     const r = e.currentTarget.getBoundingClientRect();
     const ratio = (e.clientY - r.top) / (r.height || 1);
-    if (dragItem.current?.type === "folder") {
-      return ratio > 0.5 ? { type: "after", id } : { type: "before", id };
+    const item = dragItem.current;
+    const into: DropTarget = { type: "into-folder", id };
+    if (item && item.id !== id && moveItem(tree, item, into)) {
+      if (ratio < 0.28) return orDenied({ type: "before", id }, id);
+      if (ratio > 0.72) return orDenied({ type: "after", id }, id);
+      return into;
     }
-    if (ratio < 0.28) return { type: "before", id };
-    if (ratio > 0.72) return { type: "after", id };
-    return { type: "into-folder", id };
+    return orDenied(
+      ratio > 0.5 ? { type: "after", id } : { type: "before", id },
+      id
+    );
   };
 
   // ---------- 右クリックメニュー ----------
@@ -625,11 +451,13 @@ export function ConnectionPicker({
   );
 
   const renderFolderItem = (f: FolderInfo) => {
-    const children = childrenOf.get(f.id) ?? [];
+    const subs = subFoldersOf(f.id);
+    const children = connsOf(f.id);
+    const top = isTopFolder(tree, f.id);
     return (
       <li
         key={f.id}
-        /* 前後の線はフォルダ全体 (見出し＋中の接続) の外側に出す。
+        /* 前後の線はフォルダ全体 (見出し＋中身) の外側に出す。
            見出しの下に出すと「フォルダの中に入る」ように見えてしまうため */
         className={
           "folder-group" +
@@ -646,6 +474,9 @@ export function ConnectionPicker({
             "folder-item has-tooltip tooltip-left" +
             (dropTarget?.type === "into-folder" && dropTarget.id === f.id
               ? " drop-into"
+              : "") +
+            (dropTarget?.type === "denied" && dropTarget.id === f.id
+              ? " drop-denied"
               : "")
           }
           draggable={renamingId !== f.id}
@@ -655,7 +486,11 @@ export function ConnectionPicker({
           onDrop={(e) => handleDrop(e, folderDropTarget(e, f.id))}
           onClick={() => toggleFolder(f.id)}
           onContextMenu={(e) => openMenu(e, { kind: "folder", id: f.id })}
-          data-tooltip="クリック: 開閉 / ドラッグ: 並べ替え (中央へ落とすとフォルダに入ります)"
+          data-tooltip={
+            top
+              ? "クリック: 開閉 / ドラッグ: 並べ替え (中央へ落とすとフォルダに入ります。フォルダも入れられます)"
+              : "クリック: 開閉 / ドラッグ: 並べ替え (中央へ落とすとフォルダに入ります)"
+          }
         >
           <span className={"chevron" + (f.collapsed ? "" : " open")} aria-hidden>
             ▸
@@ -668,6 +503,8 @@ export function ConnectionPicker({
               className="folder-rename mono"
               value={renameText}
               autoFocus
+              // 作った直後の「新しいフォルダ」をそのまま打ち替えられるよう、全体を選んでおく
+              onFocus={(e) => e.currentTarget.select()}
               onChange={(e) => setRenameText(e.target.value)}
               onBlur={commitRename}
               onKeyDown={(e) => {
@@ -681,10 +518,11 @@ export function ConnectionPicker({
           ) : (
             <span className="folder-name">{f.name}</span>
           )}
-          <span className="folder-count">{children.length}</span>
+          <span className="folder-count">{connCount(tree, f.id)}</span>
         </button>
-        {!f.collapsed && children.length > 0 && (
+        {!f.collapsed && subs.length + children.length > 0 && (
           <ul className="connection-list folder-children">
+            {subs.map(renderFolderItem)}
             {children.map(renderConnItem)}
           </ul>
         )}
@@ -921,9 +759,23 @@ export function ConnectionPicker({
           >
             新しい接続先を作成
           </button>
-          <button className="context-item" onClick={startCreateFolder}>
+          <button className="context-item" onClick={() => startCreateFolder()}>
             フォルダを作成
           </button>
+          {/* フォルダは2階層まで。一番上のフォルダの中にだけ作れる */}
+          {menu.target.kind === "folder" &&
+            isTopFolder(tree, menu.target.id) &&
+            (() => {
+              const parentId = menu.target.id;
+              return (
+                <button
+                  className="context-item"
+                  onClick={() => startCreateFolder(parentId)}
+                >
+                  このフォルダの中にフォルダを作成
+                </button>
+              );
+            })()}
           {menu.target.kind !== "blank" && (
             <div className="color-row">
               {PRESET_COLORS.map((color) => (
@@ -1040,12 +892,22 @@ export function ConnectionPicker({
           }}
         >
           {(() => {
-            const n = connections.filter(
-              (c) => c.folderId === deletingFolder.id
-            ).length;
-            return n > 0
-              ? `中の接続 ${n} 件は削除されず、一覧の一番下 (フォルダの外) へ移動します。`
-              : "このフォルダには接続がありません。";
+            const id = deletingFolder.id;
+            const n = tree.conns.get(id)?.length ?? 0;
+            const subs = tree.subFolders.get(id)?.length ?? 0;
+            const parent = parentOfFolder(tree, id);
+            const parentName = folders.find((f) => f.id === parent)?.name;
+            // 中身は消さずに、ひとつ上の階層へ出す
+            const dest = parentName
+              ? `親のフォルダ「${parentName}」`
+              : "一覧の一番下 (フォルダの外)";
+            const parts = [
+              subs > 0 ? `中のフォルダ ${subs} 件` : "",
+              n > 0 ? `接続 ${n} 件` : "",
+            ].filter(Boolean);
+            return parts.length > 0
+              ? `${parts.join("と")}は削除されず、${dest}へ移動します。`
+              : "このフォルダには何も入っていません。";
           })()}
         </ConfirmDialog>
       )}

@@ -236,6 +236,16 @@ fn mysqlの暗黙のトランザクションを見分ける() {
     assert_eq!(my("CREATE TABLE t (a INT)"), Some(false));
     assert_eq!(my("TRUNCATE TABLE t"), Some(false));
     assert_eq!(my("LOCK TABLES t WRITE"), Some(false));
+    // 一時テーブルの作成・削除はコミットしない
+    assert_eq!(my("CREATE TEMPORARY TABLE tmp (a INT)"), None);
+    assert_eq!(my("create temporary table if not exists tmp select 1"), None);
+    assert_eq!(my("DROP TEMPORARY TABLE IF EXISTS tmp"), None);
+    // コメントを挟んでも同じ
+    assert_eq!(my("CREATE /* 作業用 */ TEMPORARY TABLE tmp (a INT)"), None);
+    // TEMPORARY を付けない DROP や、一時テーブルへの ALTER・CREATE INDEX はコミットする
+    assert_eq!(my("DROP TABLE tmp"), Some(false));
+    assert_eq!(my("ALTER TABLE tmp ADD COLUMN b INT"), Some(false));
+    assert_eq!(my("CREATE INDEX i ON tmp (a)"), Some(false));
     // レプリケーションの START はトランザクションではない
     assert_eq!(my("START REPLICA"), None);
     assert_eq!(my("START SLAVE"), None);

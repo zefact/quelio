@@ -265,8 +265,16 @@ impl Analyzed {
     ///
     /// BEGIN / COMMIT と違い、利用者はトランザクションを触るつもりで書いていない。
     /// 「トランザクションで実行」と重なったときの案内を分けるために使う
+    ///
+    /// 一時テーブルの CREATE / DROP (`CREATE TEMPORARY TABLE` など) はコミットしない。
+    /// 一時テーブルへの ALTER や CREATE INDEX はコミットするので、2語目だけで見分ける
     pub fn implicit_commit(&self, db: DbType) -> bool {
-        db == DbType::Mysql && MYSQL_IMPLICIT_COMMIT.contains(&self.head.as_str())
+        if db != DbType::Mysql || !MYSQL_IMPLICIT_COMMIT.contains(&self.head.as_str()) {
+            return false;
+        }
+        let temporary = matches!(self.head.as_str(), "CREATE" | "DROP")
+            && self.body.split_whitespace().nth(1) == Some("TEMPORARY");
+        !temporary
     }
 
     /// データを変更するキーワードを含むか (単語として一致するもののみ)。

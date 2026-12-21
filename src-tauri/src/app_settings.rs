@@ -147,7 +147,7 @@ fn default_autocomplete_delay_ms() -> u64 {
 }
 
 fn default_query_timeout_secs() -> u64 {
-    60
+    crate::query::DEFAULT_QUERY_TIMEOUT_SECS
 }
 
 fn default_true() -> bool {
@@ -287,7 +287,7 @@ mod tests {
         assert!(!s.show_memory);
         // ほかの項目が既定へ落ちていないことも見ておく
         assert!(s.show_row_numbers);
-        assert_eq!(s.query_timeout_secs, 60);
+        assert_eq!(s.query_timeout_secs, 300);
     }
 
     #[test]

@@ -229,6 +229,10 @@ pub struct FolderInfo {
     /// アイコン色 (#rrggbb。Noneなら既定のアンバー)
     #[serde(default)]
     pub color: Option<String>,
+    /// 親フォルダのID (Noneなら一番上の階層)。
+    /// フォルダは2階層までなので、親になれるのは一番上の階層のフォルダだけ
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 /// 保存される接続先一式 (フォルダ + 接続。配列順 = 表示順)
@@ -473,4 +477,79 @@ pub struct ExportTable {
     #[serde(default)]
     pub schema: Option<String>,
     pub name: String,
+}
+
+impl ConnectionStore {
+    /**
+     * フォルダの親子を2階層に収める。
+     *
+     * 親が見つからない・親自身がどこかの中にある・自分自身を指している
+     * (取り込んだファイルや、古い版との行き来で起こりうる) ものは、一番上の階層へ出す。
+     * 一番上の階層のフォルダはそれ以上動かないので、1回見るだけで収まる
+     */
+    pub fn normalize_folders(&mut self) {
+        let top: std::collections::HashSet<String> = self
+            .folders
+            .iter()
+            .filter(|f| f.parent_id.is_none())
+            .map(|f| f.id.clone())
+            .collect();
+        for f in &mut self.folders {
+            let valid = f
+                .parent_id
+                .as_ref()
+                .is_some_and(|p| *p != f.id && top.contains(p));
+            if !valid {
+                f.parent_id = None;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(id: &str, parent: Option<&str>) -> FolderInfo {
+        FolderInfo {
+            id: id.into(),
+            name: id.into(),
+            collapsed: false,
+            color: None,
+            parent_id: parent.map(String::from),
+        }
+    }
+
+    fn parents(store: &ConnectionStore) -> Vec<Option<&str>> {
+        store.folders.iter().map(|f| f.parent_id.as_deref()).collect()
+    }
+
+    #[test]
+    fn フォルダの親子は2階層に収める() {
+        let mut store = ConnectionStore {
+            folders: vec![
+                folder("a", None),
+                folder("b", Some("a")),
+                // 3階層目になるものは一番上へ
+                folder("c", Some("b")),
+                // 親が無い・自分自身を指す
+                folder("d", Some("zzz")),
+                folder("e", Some("e")),
+            ],
+            ..Default::default()
+        };
+        store.normalize_folders();
+        assert_eq!(parents(&store), vec![None, Some("a"), None, None, None]);
+    }
+
+    #[test]
+    fn 親を持たない古い保存ファイルも読める() {
+        let store: ConnectionStore =
+            serde_json::from_str(r#"{"folders":[{"id":"a","name":"A","collapsed":true}]}"#)
+                .unwrap();
+        assert_eq!(store.folders[0].parent_id, None);
+        // 親が無ければ保存ファイルにも書かない (古い版で開いても困らない)
+        let text = serde_json::to_string(&store.folders[0]).unwrap();
+        assert!(!text.contains("parentId"), "{text}");
+    }
 }

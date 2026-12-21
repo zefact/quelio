@@ -23,7 +23,7 @@ use crate::export::CsvCell;
 use crate::models::{DbType, QueryResult};
 
 /// SQL実行タイムアウトの既定値 (秒)。設定画面から変更できる
-pub const DEFAULT_QUERY_TIMEOUT_SECS: u64 = 60;
+pub const DEFAULT_QUERY_TIMEOUT_SECS: u64 = 300;
 
 /// 字句解析と文の分割
 mod lexer;
