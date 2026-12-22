@@ -1,6 +1,6 @@
 [package]
 name = "quelio"
-version = "1.0.14"
+version = "1.0.15"
 description = "Quelio - MySQL / PostgreSQL / SQLite / Valkey 対応のデスクトップDBクライアント"
 authors = ["ZEFACT Co., Ltd."]
 license = "MIT"
@@ -102,6 +102,10 @@ zip = { version = "9.0", default-features = false, features = ["deflate"] }
 # 外部CLI (SSM / Cloud SQL Proxy) をプロセスグループごと終わらせるため
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Windows: 外部CLIを窓を出さずに起動し、その子ごと終わらせるため (tokio が使っているものと同じ版)
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # macOS: 閉じる・最小化ボタン (信号機) の大きさを測って、位置を合わせるため。
 # Tauri (tao) が使っているものと同じ版にそろえる

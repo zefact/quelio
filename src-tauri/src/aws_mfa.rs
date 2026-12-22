@@ -21,7 +21,6 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use crate::models::ProxyConfig;
@@ -238,7 +237,7 @@ fn push_profile_region(args: &mut Vec<String>, cfg: &ProxyConfig) {
 
 /// CLI を1回動かして標準出力を返す (失敗したら標準エラーを返す)
 async fn run(program: &std::path::Path, args: &[String]) -> Result<String, String> {
-    let mut cmd = Command::new(program);
+    let mut cmd = crate::child_proc::command(program);
     // プロファイルの credential_process などが使うコマンドも見つかるようにする
     if let Some(path) = tools::child_path() {
         cmd.env("PATH", path);

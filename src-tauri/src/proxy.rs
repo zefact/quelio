@@ -12,9 +12,10 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 
 use crate::aws_mfa;
+use crate::child_proc::{self, ProcessTree};
 use crate::models::ProxyConfig;
 use crate::ssh_tunnel::SshTunnel;
 use crate::tools;
@@ -152,6 +153,8 @@ pub fn build_args(
 pub struct ProxyProcess {
     pub local_port: u16,
     child: Child,
+    /// aws が起動した session-manager-plugin なども一緒に終わらせるための印
+    tree: ProcessTree,
     label: &'static str,
     /// CLIが出したメッセージ (失敗の説明に使う)
     output: Arc<Mutex<Vec<String>>>,
@@ -170,7 +173,7 @@ impl ProxyProcess {
 
     /// CLIを終わらせる
     pub async fn close(&mut self) {
-        kill_tree(&mut self.child);
+        self.tree.kill(&mut self.child);
         // 後始末を待つ (待たないとゾンビが残る)
         let _ = tokio::time::timeout(Duration::from_secs(5), self.child.wait()).await;
     }
@@ -178,26 +181,8 @@ impl ProxyProcess {
 
 impl Drop for ProxyProcess {
     fn drop(&mut self) {
-        kill_tree(&mut self.child);
+        self.tree.kill(&mut self.child);
     }
-}
-
-/// CLIとその子プロセスをまとめて終わらせる。
-///
-/// `aws ssm start-session` は session-manager-plugin を子として起動するので、
-/// 親だけを落とすと転送が残ってしまう。
-/// Unixではプロセスグループごと、Windowsでは親のみを落とす
-fn kill_tree(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        if let Some(pid) = child.id() {
-            // 起動時に自分をグループリーダーにしてあるので、負のPIDで一族に届く
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGTERM);
-            }
-        }
-    }
-    let _ = child.start_kill();
 }
 
 /// 使えるローカルポートを1つ選ぶ。
@@ -301,7 +286,7 @@ pub async fn start(
     let local_port = pick_port().await?;
     let args = build_args(&run_cfg, target_host, target_port, local_port)?;
 
-    let mut cmd = Command::new(&program);
+    let mut cmd = child_proc::command(&program);
     // aws がプラグインを見つけられるように、こちらで探す場所も渡す
     if kind == ProxyKind::Ssm {
         if let Some(path) = tools::child_path() {
@@ -320,14 +305,11 @@ pub async fn start(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(unix)]
-    {
-        // 子プロセスごと落とせるよう、自分をグループリーダーにする
-        cmd.process_group(0);
-    }
+    ProcessTree::prepare(&mut cmd);
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("{} を起動できません ({}): {e}", kind.label(), program.display()))?;
+    let tree = ProcessTree::attach(&child);
 
     let output = Arc::new(Mutex::new(Vec::new()));
     read_lines(child.stdout.take(), Arc::clone(&output));
@@ -336,6 +318,7 @@ pub async fn start(
     let proc = ProxyProcess {
         local_port,
         child,
+        tree,
         label: kind.label(),
         output,
     };

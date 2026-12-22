@@ -3,6 +3,7 @@ mod apperr;
 mod aws_mfa;
 mod backup;
 mod catalog;
+mod child_proc;
 mod commands;
 mod crypto;
 mod csv_diff;

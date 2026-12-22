@@ -7,9 +7,10 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, Command};
+use tokio::process::Child;
 use tokio::sync::Mutex;
 
+use crate::child_proc::command;
 use crate::models::DbType;
 
 /// 外部ツール(mysqldump等)のパス設定。空文字は「自動検出」を意味する
@@ -172,7 +173,7 @@ async fn detect_flavor(path: &Path) -> MysqlFlavor {
 }
 
 async fn tool_version(path: &Path) -> Option<String> {
-    let out = Command::new(path).arg("--version").output().await.ok()?;
+    let out = command(path).arg("--version").output().await.ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     text.lines().next().map(|l| l.trim().to_string())
 }
@@ -562,7 +563,7 @@ pub async fn start_export(
             let tool = require_tool(app, "mysqldump")?;
             // TLSの書き方が系統で違うので、先にどちらのクライアントか確かめる
             let flavor = detect_flavor(&tool).await;
-            let mut c = Command::new(&tool);
+            let mut c = command(&tool);
             for a in mysql_tls_args(flavor, &ep.tls) {
                 c.arg(a);
             }
@@ -597,7 +598,7 @@ pub async fn start_export(
         }
         DbType::Postgresql => {
             let tool = require_tool(app, "pg_dump")?;
-            let mut c = Command::new(tool);
+            let mut c = command(tool);
             for (k, v) in pg_tls_env(&ep.tls) {
                 c.env(k, v);
             }
@@ -706,7 +707,7 @@ pub async fn start_import(
         DbType::Mysql => {
             let tool = require_tool(app, "mysql").map_err(&fail)?;
             let flavor = detect_flavor(&tool).await;
-            let mut c = Command::new(&tool);
+            let mut c = command(&tool);
             for a in mysql_tls_args(flavor, &ep.tls) {
                 c.arg(a);
             }
@@ -723,7 +724,7 @@ pub async fn start_import(
         }
         DbType::Postgresql => {
             let tool = require_tool(app, "psql").map_err(&fail)?;
-            let mut c = Command::new(tool);
+            let mut c = command(tool);
             for (k, v) in pg_tls_env(&ep.tls) {
                 c.env(k, v);
             }
